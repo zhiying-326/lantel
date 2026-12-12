@@ -6,18 +6,21 @@ Lantel is a device-centric telemetry panel for an EasyTier mesh. Every device
 that joins the mesh appears on one page with its link quality, host metrics and
 checks — in Chinese, in a quiet dark interface.
 
-> Status: **phase 1**. `lantel-core` and `lantel-panel` are usable today;
-> Gatus and Netdata are the data sources. `lantel-agent` and native checks are
-> the next milestones.
+> Status: **phase 2/3**. `lantel-core`, `lantel-agent`, the embedded panel,
+> SQLite time series and native TCP/HTTP checks are implemented. Gatus and
+> Netdata are no longer required; their collectors remain as optional legacy
+> fallbacks.
 
 ## Components
 
-- **`lantel-core`** — Rust hub (axum). Discovers EasyTier peers, aggregates
-  Gatus checks and Netdata metrics, and serves the panel API.
+- **`lantel-core`** — Rust hub (axum). Discovers EasyTier peers, polls the host
+  agents, runs native checks, stores samples and check results in SQLite, and
+  serves the panel API. One per mesh.
+- **`lantel-agent`** — small per-host daemon. Reads CPU, memory, disk, network,
+  temperature and uptime locally and exposes a read-only JSON snapshot on the
+  mesh. It keeps no history. One per Linux host (macOS planned).
 - **`lantel-panel`** — dependency-free HTML/CSS/JS frontend with hand-drawn SVG
   charts. It is embedded into `lantel-core`, so deployment is one binary.
-- **`lantel-agent`** — planned host agent for CPU / memory / disk / network /
-  temperature / uptime (phase 2). The crate is scaffolded but not implemented.
 
 ## Architecture
 
@@ -30,17 +33,23 @@ checks — in Chinese, in a quiet dark interface.
               │  ├─ embedded lantel-panel    │
               │  ├─ /api/*                   │
               │  ├─ EasyTier peer discovery  │
-              │  ├─ Gatus checks             │
-              │  └─ Netdata host metrics     │
+              │  ├─ native TCP/HTTP checks   │
+              │  ├─ polls lantel-agent       │
+              │  └─ SQLite samples/checks    │
               └───────┬───────────┬──────────┘
                       │           │
               easytier0 mesh     localhost / mesh
                       │           │
-                EasyTier peers   Gatus :8080 · Netdata :19999
+                EasyTier peers   lantel-agent :8485
+                                 (one per host)
+
+Legacy/optional: Gatus :8080 and Netdata :19999 can still be configured as
+metrics/check fallbacks, but nothing in the default stack depends on them.
 ```
 
-The browser only talks to `lantel-core`. Gatus and Netdata stay on the server
-side, which avoids CORS and keeps the firewall to one port.
+The browser only talks to `lantel-core`. Agents serve a read-only endpoint on
+the mesh, so the firewall only needs two ports: 8484 for the panel and 8485 for
+the agents.
 
 ## Quick start (NixOS)
 
@@ -53,7 +62,22 @@ inputs.lantel = {
 };
 ```
 
-Import the module and describe your devices:
+Run the agent on every host that should report metrics:
+
+```nix
+modules = [
+  inputs.lantel.nixosModules.agent
+  {
+    services.lantel-agent = {
+      enable = true;
+      port = 8485;
+      interface = "easytier0";
+    };
+  }
+];
+```
+
+Run the hub on one always-on host:
 
 ```nix
 modules = [
@@ -62,7 +86,6 @@ modules = [
     services.lantel = {
       enable = true;
       port = 8484;
-      gatusUrl = "http://127.0.0.1:8080";
 
       devices = [
         {
@@ -71,7 +94,7 @@ modules = [
           kind = "server";
           role = "常开节点 · NixOS";
           meshIp = "10.0.0.2";
-          netdataUrl = "http://127.0.0.1:19999";
+          agentUrl = "http://127.0.0.1:8485";
         }
         {
           id = "node-b";
@@ -79,7 +102,29 @@ modules = [
           kind = "laptop";
           role = "主力机 · NixOS";
           meshIp = "10.0.0.1";
-          netdataUrl = "http://10.0.0.1:19999";
+          agentUrl = "http://10.0.0.1:8485";
+        }
+      ];
+
+      checks = [
+        {
+          id = "node-a-ssh";
+          name = "SSH";
+          group = "services";
+          deviceId = "node-a";
+          type = "tcp";
+          target = "10.0.0.2:22";
+        }
+        {
+          id = "internet";
+          name = "公网连通";
+          group = "internet";
+          type = "http";
+          target = "https://www.baidu.com";
+          intervalSeconds = 60;
+          timeoutMs = 8000;
+          expectedStatus = 200;
+          maxLatencyMs = 5000;
         }
       ];
     };
@@ -89,19 +134,37 @@ modules = [
 
 Then open `http://<mesh-ip-of-hub>:8484`.
 
-The module opens the port on `easytier0` by default. Set
-`services.lantel.firewallInterfaces = [ ... ]` or `openFirewall = false` if your
-setup differs. `easytierCli` defaults to `pkgs.easytier`; set it if your
-`easytier-cli` lives elsewhere.
+Both modules open their ports on `easytier0` by default. Set
+`firewallInterfaces = [ ... ]` or `openFirewall = false` if your setup differs.
+`easytierCli` defaults to `pkgs.easytier`.
 
 Devices that are **not** in this list still show up automatically when they
 join the mesh: they get the link-quality view without an agent. This is how a
 Mac or phone can appear before an agent exists for it.
 
+## Checks
+
+Native checks support `tcp` and `http`:
+
+| Option | Meaning |
+| --- | --- |
+| `type` | `tcp` (host:port) or `http` (URL) |
+| `target` | `10.0.0.2:22` or `https://example.com` |
+| `intervalSeconds` | probe interval, default 30 |
+| `timeoutMs` | probe timeout, default 3000 |
+| `expectedStatus` | exact HTTP status; default any 2xx |
+| `maxLatencyMs` | fail above this latency |
+
+Results are stored in SQLite and the 24h uptime is computed from them. Device
+presence/latency still comes from EasyTier; use TCP checks for services and
+HTTP checks for web endpoints. ICMP is not implemented yet (a TCP check or the
+EasyTier peer table covers reachability for now).
+
 ## Run from source
 
 ```bash
 nix develop
+cargo run -p lantel-agent -- --listen 127.0.0.1:8485 --interface easytier0
 cargo run -p lantel-core -- --config /tmp/lantel.toml
 ```
 
@@ -119,7 +182,8 @@ Example `/tmp/lantel.toml`:
 listen = "127.0.0.1:8484"
 poll_seconds = 10
 mesh_poll_seconds = 5
-gatus_url = "http://127.0.0.1:8080"
+database_path = "/tmp/lantel.db"
+retention_days = 30
 easytier_cli = "/run/current-system/sw/bin/easytier-cli"
 
 [[devices]]
@@ -128,7 +192,17 @@ name = "node-a"
 kind = "server"
 role = "常开节点 · NixOS"
 mesh_ip = "10.0.0.2"
-netdata_url = "http://127.0.0.1:19999"
+agent_url = "http://127.0.0.1:8485"
+
+[[checks]]
+id = "node-a-ssh"
+name = "SSH"
+group = "services"
+device_id = "node-a"
+type = "tcp"
+target = "10.0.0.2:22"
+interval_seconds = 30
+timeout_ms = 3000
 ```
 
 ## API
@@ -138,33 +212,44 @@ All endpoints are same-origin JSON.
 | Endpoint | Description |
 | --- | --- |
 | `GET /api/overview` | Device/check counts, 24h availability, mesh latency, relay latency, source health |
-| `GET /api/devices` | Device list with online status, EasyTier link, latest host metrics |
-| `GET /api/devices/{id}?range=15m\|1h\|6h` | Device detail plus CPU/memory/temperature/network/latency series |
-| `GET /api/checks` | Gatus checks with latest result, latency and 24h uptime |
-| `GET /api/mesh/traffic` | Aggregated `net.easytier0` throughput, last 15 minutes |
+| `GET /api/devices` | Device list with online status, EasyTier link, latest agent metrics |
+| `GET /api/devices/{id}?range=15m\|1h\|6h` | Device detail plus CPU/memory/temperature/network/latency series from SQLite |
+| `GET /api/checks` | Native checks with latest result, latency and 24h uptime |
+| `GET /api/mesh/traffic` | Aggregated `easytier0` throughput, last 15 minutes |
 | `GET /api/mesh/latency` | Path-latency history sampled from EasyTier |
 | `GET /api/health` | Version and process uptime |
 
-## Phase 1 notes and limits
+## Storage
 
-- Gatus provides check results and 24h uptime; Netdata provides host metrics
-  and history. The panel replaces their UIs, not their data.
+`lantel-core` writes to `/var/lib/lantel/lantel.db` by default:
+
+- `samples(device_id, metric, ts, value)` — CPU, memory, temperature, network,
+  disk and uptime samples, polled every 10 seconds.
+- `check_results(check_id, ts, success, latency_ms)` — one row per probe.
+
+Raw data is kept for 30 days (`retentionDays`). Series queries downsample with
+a time bucket so the panel always receives a bounded number of points. The
+database runs in WAL mode.
+
+## Limits
+
+- There is no authentication. The security boundary is the encrypted EasyTier
+  mesh plus the firewall; do not expose the ports on other interfaces.
 - Path-latency history is kept in memory (up to one hour) and resets when the
   hub restarts.
-- There is no authentication. The security boundary is the encrypted EasyTier
-  mesh plus the firewall; do not expose the panel port on other interfaces.
-- Gatus endpoint names are mapped to devices by prefix (`<device-id>-<kind>`).
-  `internet` is rendered as the public-internet check.
+- Check uptime starts when the hub first runs; a fresh database reports 100%
+  after the first probe.
+- The agent currently targets Linux. The `sysinfo`-based collector is portable
+  to macOS, but packaging and launchd support are still on the roadmap.
+- Phones cannot run an agent; they appear as EasyTier peers with link quality.
 
 ## Roadmap
 
-- **Phase 2 — `lantel-agent` + SQLite.** Per-host sampling (10–30s) for CPU,
-  memory, disk, network, temperature and uptime; hub pulls over the mesh;
-  raw samples for 7–14 days and hourly rollups for 90 days. Linux first, macOS
-  after. This replaces Netdata as the metrics backend. Panel API stays the same.
-- **Phase 3 — native checks + alerts.** ICMP / TCP / HTTP checks with retries,
-  a state machine, uptime history and notifications (ntfy / email / webhook).
-  This retires the Gatus dependency.
+- ICMP checks (or a privileged helper) for direct reachability probes.
+- Notifications: ntfy / email / webhook on check transitions.
+- macOS agent packaging and launchd service.
+- Disk utilization history and a dedicated disk card in the panel.
+- Release binaries and a GitHub Actions matrix.
 
 ## License
 

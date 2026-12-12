@@ -471,7 +471,7 @@ function deviceCard(device) {
   const gauges = agent.available
     ? `<div class="gauge"><span>CPU</span><div class="bar"><i style="width:${clamp(agent.cpu_percent ?? 0, 0, 100)}%"></i></div><b>${agent.cpu_percent != null ? `${Math.round(agent.cpu_percent)}%` : '—'}</b></div>
        <div class="gauge"><span>内存</span><div class="bar mem"><i style="width:${clamp(memPercent ?? 0, 0, 100)}%"></i></div><b>${agent.mem_used_mib != null ? fmtGiBShort(agent.mem_used_mib) : '—'}</b></div>`
-    : '<div class="device-note">未安装采集器<br/>仅显示 EasyTier 链路数据</div>';
+    : `<div class="device-note">${agent.error ? 'Agent 不可达' : '未安装采集器'}<br/>仅显示 EasyTier 链路数据</div>`;
 
   const dots = (device.checks || [])
     .slice(0, 8)
@@ -580,7 +580,7 @@ function checksMarkup(checks, options = {}) {
       const name = check.device_id
         ? `${options.deviceName || deviceNameOf(check.device_id)} · ${check.label}`
         : check.label;
-      const sub = check.device_id ? groupLabels[group] || check.label : 'Gatus · 24h';
+      const sub = check.device_id ? groupLabels[group] || check.label : '检查 · 24h';
       const uptime = check.uptime_24h;
       const width = uptime == null ? 0 : clamp(uptime * 100, 0, 100);
       const failures = check.condition_failures && check.condition_failures.length
@@ -602,7 +602,7 @@ function checksMarkup(checks, options = {}) {
 function checksCard(checks, options = {}) {
   const up = checks.filter((check) => check.success).length;
   return `<div class="card-head">
-      <div><h2>${esc(options.title || '检查项')}</h2><p>${esc(options.subtitle || 'Gatus · 最近一次结果')}</p></div>
+      <div><h2>${esc(options.title || '检查项')}</h2><p>${esc(options.subtitle || 'lantel 检查 · 最近一次结果')}</p></div>
       <span class="check-summary"><b>${up}</b> / ${checks.length} 通过</span>
     </div>
     ${checks.length ? `<ul class="check-list">${checksMarkup(checks, options)}</ul>` : '<div class="check-empty">暂无检查项</div>'}`;
@@ -670,7 +670,7 @@ function renderOverview(view) {
       ${kpiTile({
         label: '24h 可用率',
         value: pctRatio(overview.availability_24h, 2),
-        sub: 'Gatus 检查平均',
+        sub: '检查平均',
         iconName: 'activity',
         tint: C.violet,
       })}
@@ -769,9 +769,11 @@ function paintOverviewCharts() {
 function paintDonut(ratio) {
   const el = $('#avail-donut');
   if (!el) return;
-  const percent = ratio == null ? 0 : clamp(ratio * 100, 0, 100);
+  const percent = ratio == null ? null : clamp(ratio * 100, 0, 100);
   const radius = 68;
   const circumference = 2 * Math.PI * radius;
+  const dash = percent == null ? '0' : ((circumference * percent) / 100).toFixed(2);
+  const value = percent == null ? '—' : `${percent.toFixed(2)}<small>%</small>`;
   el.innerHTML = `<svg class="donut" viewBox="0 0 180 180" role="img" aria-label="可用率">
     <defs>
       <linearGradient id="donut-grad" x1="0" y1="0" x2="1" y2="1">
@@ -780,9 +782,9 @@ function paintDonut(ratio) {
       </linearGradient>
     </defs>
     <circle class="donut-track" cx="90" cy="90" r="${radius}"/>
-    <circle class="donut-value" cx="90" cy="90" r="${radius}" transform="rotate(-90 90 90)" stroke="url(#donut-grad)" stroke-dasharray="${((circumference * percent) / 100).toFixed(2)} ${circumference.toFixed(2)}"/>
+    <circle class="donut-value" cx="90" cy="90" r="${radius}" transform="rotate(-90 90 90)" stroke="url(#donut-grad)" stroke-dasharray="${dash} ${circumference.toFixed(2)}"/>
   </svg>
-  <div class="donut-center"><strong>${percent.toFixed(2)}<small>%</small></strong><span>整体可用率</span></div>`;
+  <div class="donut-center"><strong>${value}</strong><span>整体可用率</span></div>`;
 }
 
 /* ============================================================
@@ -912,11 +914,12 @@ function infoCard(device, span) {
       ${infoRow('CPU 核心', hasAgent && agent.cores != null ? agent.cores : '—')}
       ${infoRow('内存总量', hasAgent && agent.mem_total_mib != null ? fmtGiB(agent.mem_total_mib) : '—')}
       ${infoRow('系统运行', hasAgent && agent.uptime_secs != null ? fmtUptime(agent.uptime_secs) : '—')}
+      ${infoRow(`磁盘 ${agent.disk_mount || ''}`.trim(), hasAgent && agent.disk_used_mib != null && agent.disk_total_mib != null ? `${fmtGiB(agent.disk_used_mib)} / ${fmtGiB(agent.disk_total_mib)}` : '—')}
       ${infoRow('Mesh IP', device.mesh_ip || '—', true)}
       ${infoRow('EasyTier', link.version || '—')}
       ${infoRow('采集更新', hasAgent && agent.updated_at ? fmtRelative(agent.updated_at) : '—')}
     </div>
-    ${hasAgent ? '' : '<div class="metric-sub">未安装采集器，仅显示 EasyTier 链路数据</div>'}
+    ${hasAgent ? '' : `<div class="metric-sub">${agent.error ? 'Agent 不可达' : '未安装采集器'}，仅显示 EasyTier 链路数据</div>`}
   </article>`;
 }
 
@@ -945,7 +948,7 @@ function renderDetail(view) {
     return `<article class="card ${span}" id="checks">
       ${checksCard(device.checks, {
         title: '检查项',
-        subtitle: '该设备的 Gatus 检查',
+        subtitle: '该设备的检查',
         deviceName: device.name,
       })}
     </article>`;
@@ -1110,16 +1113,16 @@ function updateSidebar() {
 
   const sources = overview.sources;
   setSource('src-easytier', sources.easytier_ok);
-  setSource('src-gatus', sources.gatus_ok);
+  setSource('src-checks', sources.checks_ok);
   setSource(
-    'src-netdata',
-    sources.netdata_total === 0 ? null : sources.netdata_ok === sources.netdata_total,
+    'src-agents',
+    sources.agents_total === 0 ? null : sources.agents_ok === sources.agents_total,
   );
 
   const allOk =
     sources.easytier_ok &&
-    sources.gatus_ok &&
-    (sources.netdata_total === 0 || sources.netdata_ok === sources.netdata_total);
+    sources.checks_ok &&
+    (sources.agents_total === 0 || sources.agents_ok === sources.agents_total);
   const sync = $('#sync-status');
   if (sync) {
     sync.innerHTML = `<span class="dot ${allOk ? 'ok' : 'warn'}"></span><span>${allOk ? '数据同步正常' : '部分数据源异常'}</span>`;
@@ -1133,10 +1136,10 @@ function updateBanner() {
   if (state.error) notes.push(`无法刷新数据：${state.error}`);
   const sources = state.overview && state.overview.sources;
   if (sources) {
-    if (!sources.gatus_ok && sources.gatus_error) notes.push(`Gatus 数据源异常：${sources.gatus_error}`);
-    else if (!sources.gatus_ok) notes.push('Gatus 检查数据已过期');
-    if (sources.netdata_total > 0 && sources.netdata_ok < sources.netdata_total) {
-      notes.push(`有 ${sources.netdata_total - sources.netdata_ok} 台主机的指标采集不可用`);
+    if (!sources.checks_ok && sources.checks_error) notes.push(`检查数据异常：${sources.checks_error}`);
+    else if (!sources.checks_ok) notes.push('检查数据已过期');
+    if (sources.agents_total > 0 && sources.agents_ok < sources.agents_total) {
+      notes.push(`有 ${sources.agents_total - sources.agents_ok} 台主机的 Agent 不可用`);
     }
     if (!sources.easytier_ok) notes.push('EasyTier 链路数据已过期');
   }

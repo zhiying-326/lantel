@@ -1,4 +1,9 @@
-{ lib, rustPlatform }:
+{
+  lib,
+  pkg-config,
+  rustPlatform,
+  sqlite,
+}:
 
 rustPlatform.buildRustPackage {
   pname = "lantel-core";
@@ -23,6 +28,13 @@ rustPlatform.buildRustPackage {
     "-p"
     "lantel-core"
   ];
+  cargoTestFlags = [
+    "-p"
+    "lantel-core"
+  ];
+
+  nativeBuildInputs = [ pkg-config ];
+  buildInputs = [ sqlite ];
 
   meta = with lib; {
     description = "Lantel hub: device-centric telemetry over an EasyTier mesh";

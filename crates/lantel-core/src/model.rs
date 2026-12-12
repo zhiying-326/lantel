@@ -25,9 +25,9 @@ pub struct Peer {
     pub version: Option<String>,
 }
 
-/// Snapshot of one host's Netdata state, refreshed by the netdata collector.
+/// Latest metrics of one host, from lantel-agent or (legacy) Netdata.
 #[derive(Debug, Clone, Default, Serialize)]
-pub struct NetdataSnapshot {
+pub struct HostSnapshot {
     pub available: bool,
     pub cpu_percent: Option<f64>,
     pub mem_used_mib: Option<f64>,
@@ -38,6 +38,9 @@ pub struct NetdataSnapshot {
     pub uptime_secs: Option<u64>,
     pub cores: Option<u32>,
     pub os: Option<String>,
+    pub disk_mount: Option<String>,
+    pub disk_used_mib: Option<f64>,
+    pub disk_total_mib: Option<f64>,
     pub updated_at: Option<i64>,
     pub error: Option<String>,
     #[serde(skip)]
@@ -74,10 +77,15 @@ impl Sample {
 pub struct Cache {
     pub peers: Vec<Peer>,
     pub peers_updated_at: Option<i64>,
+    /// Native checks (preferred).
+    pub native_checks: HashMap<String, Check>,
+    pub checks_updated_at: Option<i64>,
+    pub checks_error: Option<String>,
+    /// Gatus checks, used only when no native checks are configured.
     pub gatus_checks: Vec<Check>,
     pub gatus_updated_at: Option<i64>,
     pub gatus_error: Option<String>,
-    pub netdata: HashMap<String, NetdataSnapshot>,
+    pub hosts: HashMap<String, HostSnapshot>,
     /// Path latency history keyed by mesh IP, recorded by the EasyTier collector.
     pub latency_history: HashMap<String, Vec<Sample>>,
     /// Last time a device was seen online, keyed by mesh IP.
@@ -90,10 +98,13 @@ impl Cache {
         Self {
             peers: Vec::new(),
             peers_updated_at: None,
+            native_checks: HashMap::new(),
+            checks_updated_at: None,
+            checks_error: None,
             gatus_checks: Vec::new(),
             gatus_updated_at: None,
             gatus_error: None,
-            netdata: HashMap::new(),
+            hosts: HashMap::new(),
             latency_history: HashMap::new(),
             last_seen: HashMap::new(),
             started_at: Instant::now(),
@@ -105,27 +116,43 @@ pub struct AppState {
     pub config: Config,
     pub cache: RwLock<Cache>,
     pub http: reqwest::Client,
+    pub store: crate::store::Store,
 }
 
 impl AppState {
-    pub fn new(config: Config) -> Self {
+    pub fn new(config: Config) -> anyhow::Result<Self> {
+        let store = crate::store::Store::open(&config.database_path)?;
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(8))
             .user_agent(concat!("lantel-core/", env!("CARGO_PKG_VERSION")))
             .build()
             .expect("failed to build HTTP client");
-        Self {
+        Ok(Self {
             config,
             cache: RwLock::new(Cache::new()),
             http,
-        }
+            store,
+        })
     }
 }
 
 pub fn spawn_collectors(state: Arc<AppState>) {
     crate::collectors::easytier::spawn(state.clone());
+    crate::collectors::agent::spawn(state.clone());
+    crate::collectors::checks::spawn(state.clone());
     crate::collectors::netdata::spawn(state.clone());
-    crate::collectors::gatus::spawn(state);
+    crate::collectors::gatus::spawn(state.clone());
+
+    let cleanup_state = state;
+    tokio::spawn(async move {
+        loop {
+            let cutoff = now_epoch() - cleanup_state.config.retention_days.max(1) * 86_400;
+            if let Err(error) = cleanup_state.store.cleanup(cutoff) {
+                tracing::warn!("sample cleanup failed: {error:#}");
+            }
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+        }
+    });
 }
 
 pub fn now_epoch() -> i64 {

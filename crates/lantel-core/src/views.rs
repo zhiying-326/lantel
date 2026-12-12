@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::{
     config::Config,
-    model::{freshness, now_epoch, Cache, Check, NetdataSnapshot, Peer},
+    model::{freshness, now_epoch, Cache, Check, HostSnapshot, Peer},
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -31,6 +31,9 @@ pub struct AgentView {
     pub uptime_secs: Option<u64>,
     pub cores: Option<u32>,
     pub os: Option<String>,
+    pub disk_mount: Option<String>,
+    pub disk_used_mib: Option<f64>,
+    pub disk_total_mib: Option<f64>,
     pub updated_at: Option<i64>,
     pub error: Option<String>,
 }
@@ -68,11 +71,11 @@ pub struct CheckSummary {
 pub struct Sources {
     pub easytier_ok: bool,
     pub easytier_updated_at: Option<i64>,
-    pub gatus_ok: bool,
-    pub gatus_updated_at: Option<i64>,
-    pub gatus_error: Option<String>,
-    pub netdata_ok: u32,
-    pub netdata_total: u32,
+    pub checks_ok: bool,
+    pub checks_updated_at: Option<i64>,
+    pub checks_error: Option<String>,
+    pub agents_ok: u32,
+    pub agents_total: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -87,13 +90,25 @@ pub struct Overview {
     pub sources: Sources,
 }
 
+/// Native checks take precedence; Gatus is a compatibility fallback for
+/// configurations that have not migrated yet.
+pub fn checks(cache: &Cache) -> Vec<Check> {
+    if !cache.native_checks.is_empty() {
+        let mut checks: Vec<Check> = cache.native_checks.values().cloned().collect();
+        checks.sort_by(|a, b| a.id.cmp(&b.id));
+        checks
+    } else {
+        cache.gatus_checks.clone()
+    }
+}
+
 pub fn overview(config: &Config, cache: &Cache) -> Overview {
     let devices = devices(config, cache);
 
     let total = devices.len() as u32;
     let online = devices.iter().filter(|device| device.online).count() as u32;
 
-    let checks = &cache.gatus_checks;
+    let checks = checks(cache);
     let check_total = checks.len() as u32;
     let check_up = checks.iter().filter(|check| check.success).count() as u32;
     let check_failing = check_total.saturating_sub(check_up);
@@ -128,17 +143,35 @@ pub fn overview(config: &Config, cache: &Cache) -> Overview {
             Some(acc.map_or(value, |current| current.min(value)))
         });
 
-    let netdata_total = config
+    let native_checks = !config.checks.is_empty();
+    let gatus = config.gatus_url.is_some();
+    let (checks_ok, checks_updated_at, checks_error) = if native_checks {
+        (
+            cache.checks_error.is_none() && freshness(cache.checks_updated_at, 120),
+            cache.checks_updated_at,
+            cache.checks_error.clone(),
+        )
+    } else if gatus {
+        (
+            cache.gatus_error.is_none() && freshness(cache.gatus_updated_at, 30),
+            cache.gatus_updated_at,
+            cache.gatus_error.clone(),
+        )
+    } else {
+        (true, None, None)
+    };
+
+    let agents_total = config
         .devices
         .iter()
-        .filter(|device| device.netdata_url.is_some())
+        .filter(|device| device.agent_url.is_some() || device.netdata_url.is_some())
         .count() as u32;
-    let netdata_ok = config
+    let agents_ok = config
         .devices
         .iter()
         .filter(|device| {
             cache
-                .netdata
+                .hosts
                 .get(&device.id)
                 .map(|snapshot| snapshot.available)
                 .unwrap_or(false)
@@ -161,11 +194,11 @@ pub fn overview(config: &Config, cache: &Cache) -> Overview {
         sources: Sources {
             easytier_ok: freshness(cache.peers_updated_at, 15),
             easytier_updated_at: cache.peers_updated_at,
-            gatus_ok: cache.gatus_error.is_none() && freshness(cache.gatus_updated_at, 30),
-            gatus_updated_at: cache.gatus_updated_at,
-            gatus_error: cache.gatus_error.clone(),
-            netdata_ok,
-            netdata_total,
+            checks_ok,
+            checks_updated_at,
+            checks_error,
+            agents_ok,
+            agents_total,
         },
     }
 }
@@ -173,6 +206,7 @@ pub fn overview(config: &Config, cache: &Cache) -> Overview {
 pub fn devices(config: &Config, cache: &Cache) -> Vec<DeviceView> {
     let mut devices = Vec::new();
     let mut used_ips: HashSet<String> = HashSet::new();
+    let all_checks = checks(cache);
 
     for device in &config.devices {
         let peer = device
@@ -195,9 +229,8 @@ pub fn devices(config: &Config, cache: &Cache) -> Vec<DeviceView> {
             used_ips.insert(ip);
         }
 
-        let snapshot = cache.netdata.get(&device.id).cloned().unwrap_or_default();
-        let checks: Vec<Check> = cache
-            .gatus_checks
+        let snapshot = cache.hosts.get(&device.id).cloned().unwrap_or_default();
+        let checks: Vec<Check> = all_checks
             .iter()
             .filter(|check| check.device_id.as_deref() == Some(device.id.as_str()))
             .cloned()
@@ -263,7 +296,7 @@ pub fn devices(config: &Config, cache: &Cache) -> Vec<DeviceView> {
             online: true,
             status: "online".to_string(),
             link: Some(link_view(peer)),
-            agent: agent_view(&NetdataSnapshot::default()),
+            agent: agent_view(&HostSnapshot::default()),
             checks: Vec::new(),
             last_seen: cache.last_seen.get(&ip).copied(),
         });
@@ -285,7 +318,7 @@ fn link_view(peer: &Peer) -> LinkView {
     }
 }
 
-fn agent_view(snapshot: &NetdataSnapshot) -> AgentView {
+fn agent_view(snapshot: &HostSnapshot) -> AgentView {
     AgentView {
         available: snapshot.available,
         cpu_percent: snapshot.cpu_percent,
@@ -297,6 +330,9 @@ fn agent_view(snapshot: &NetdataSnapshot) -> AgentView {
         uptime_secs: snapshot.uptime_secs,
         cores: snapshot.cores,
         os: snapshot.os.clone(),
+        disk_mount: snapshot.disk_mount.clone(),
+        disk_used_mib: snapshot.disk_used_mib,
+        disk_total_mib: snapshot.disk_total_mib,
         updated_at: snapshot.updated_at,
         error: snapshot.error.clone(),
     }

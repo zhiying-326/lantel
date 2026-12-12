@@ -22,6 +22,7 @@
 
       nixosModules.default = import ./nix/module.nix;
       nixosModules.lantel = import ./nix/module.nix;
+      nixosModules.agent = import ./nix/agent-module.nix;
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt);
 

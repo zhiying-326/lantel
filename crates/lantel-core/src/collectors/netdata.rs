@@ -6,7 +6,7 @@ use std::{
 
 use serde_json::Value;
 
-use crate::model::{now_epoch, AppState, NetdataSnapshot};
+use crate::model::{now_epoch, AppState, HostSnapshot};
 
 #[derive(Default, Clone)]
 struct HostMeta {
@@ -23,13 +23,18 @@ pub fn spawn(state: Arc<AppState>) {
         let mut metas: HashMap<String, HostMeta> = HashMap::new();
         loop {
             for device in state.config.devices.clone() {
+                // The Lantel agent is the preferred source; Netdata is only a
+                // legacy fallback for devices that do not expose an agent.
+                if device.agent_url.is_some() {
+                    continue;
+                }
                 let Some(base) = device.netdata_url.clone() else {
                     continue;
                 };
                 let meta = metas.entry(device.id.clone()).or_default();
                 let snapshot = collect_host(&state, &base, meta).await;
                 let mut cache = state.cache.write().await;
-                cache.netdata.insert(device.id.clone(), snapshot);
+                cache.hosts.insert(device.id.clone(), snapshot);
             }
             let interval = Duration::from_secs(state.config.poll_seconds.max(5));
             tokio::time::sleep(interval).await;
@@ -152,8 +157,8 @@ async fn discover_temp_chart(state: &AppState, base: &str) -> Option<String> {
     candidates.first().map(|id| id.to_string())
 }
 
-async fn collect_host(state: &AppState, base: &str, meta: &mut HostMeta) -> NetdataSnapshot {
-    let mut snapshot = NetdataSnapshot::default();
+async fn collect_host(state: &AppState, base: &str, meta: &mut HostMeta) -> HostSnapshot {
+    let mut snapshot = HostSnapshot::default();
     let mut errors: Vec<String> = Vec::new();
 
     let info_stale = meta

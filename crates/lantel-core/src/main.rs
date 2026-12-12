@@ -2,6 +2,7 @@ mod api;
 mod collectors;
 mod config;
 mod model;
+mod store;
 mod views;
 mod web;
 
@@ -33,7 +34,7 @@ async fn main() -> anyhow::Result<()> {
     let listen = config.listen.clone();
     tracing::info!(path = %config_path, listen = %listen, "starting lantel core");
 
-    let state = Arc::new(model::AppState::new(config));
+    let state = Arc::new(model::AppState::new(config)?);
     model::spawn_collectors(state.clone());
 
     let app = api::router(state);

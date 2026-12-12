@@ -9,12 +9,18 @@ pub struct Config {
     pub poll_seconds: u64,
     #[serde(default = "default_mesh_poll_seconds")]
     pub mesh_poll_seconds: u64,
+    #[serde(default = "default_database_path")]
+    pub database_path: String,
+    #[serde(default = "default_retention_days")]
+    pub retention_days: i64,
     #[serde(default)]
     pub gatus_url: Option<String>,
     #[serde(default)]
     pub easytier_cli: Option<String>,
     #[serde(default)]
     pub devices: Vec<DeviceConfig>,
+    #[serde(default)]
+    pub checks: Vec<CheckConfig>,
 }
 
 fn default_listen() -> String {
@@ -29,6 +35,14 @@ fn default_mesh_poll_seconds() -> u64 {
     5
 }
 
+fn default_database_path() -> String {
+    "/var/lib/lantel/lantel.db".to_string()
+}
+
+fn default_retention_days() -> i64 {
+    30
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct DeviceConfig {
     pub id: String,
@@ -39,8 +53,46 @@ pub struct DeviceConfig {
     pub role: Option<String>,
     #[serde(default)]
     pub mesh_ip: Option<String>,
+    /// Preferred metrics source: the Lantel host agent.
+    #[serde(default)]
+    pub agent_url: Option<String>,
+    /// Legacy Netdata endpoint, used only when `agent_url` is absent.
     #[serde(default)]
     pub netdata_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CheckConfig {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "default_check_group")]
+    pub group: String,
+    #[serde(default)]
+    pub device_id: Option<String>,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub target: String,
+    #[serde(default = "default_check_interval")]
+    pub interval_seconds: u64,
+    #[serde(default = "default_check_timeout")]
+    pub timeout_ms: u64,
+    #[serde(default)]
+    pub expected_status: Option<u16>,
+    #[serde(default)]
+    pub max_latency_ms: Option<f64>,
+}
+
+fn default_check_group() -> String {
+    "services".to_string()
+}
+
+fn default_check_interval() -> u64 {
+    30
+}
+
+fn default_check_timeout() -> u64 {
+    3000
 }
 
 impl Config {

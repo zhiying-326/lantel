@@ -48,7 +48,7 @@ async fn devices(State(state): State<Arc<AppState>>) -> Json<Vec<DeviceView>> {
 
 async fn checks(State(state): State<Arc<AppState>>) -> Json<Vec<Check>> {
     let cache = state.cache.read().await;
-    Json(cache.gatus_checks.clone())
+    Json(views::checks(&cache))
 }
 
 #[derive(Debug, Deserialize)]
@@ -98,28 +98,74 @@ async fn device_detail(
 ) -> Result<Json<DetailResponse>, (StatusCode, String)> {
     let (range, seconds, points) = parse_range(query.range.as_deref());
 
-    let (device, base, latency, temp_chart) = {
+    let (device, agent_url, netdata_url, latency, temp_chart) = {
         let cache = state.cache.read().await;
         let device = views::devices(&state.config, &cache)
             .into_iter()
             .find(|device| device.id == id)
             .ok_or_else(|| (StatusCode::NOT_FOUND, "device not found".to_string()))?;
         let config_device = state.config.devices.iter().find(|device| device.id == id);
-        let base = config_device.and_then(|device| device.netdata_url.clone());
+        let agent_url = config_device.and_then(|device| device.agent_url.clone());
+        let netdata_url = config_device.and_then(|device| device.netdata_url.clone());
         let latency = config_device
             .and_then(|device| device.mesh_ip.clone())
             .and_then(|ip| cache.latency_history.get(&ip).cloned())
             .unwrap_or_default();
         let temp_chart = cache
-            .netdata
+            .hosts
             .get(&id)
             .and_then(|snapshot| snapshot.temp_chart.clone());
-        (device, base, latency, temp_chart)
+        (device, agent_url, netdata_url, latency, temp_chart)
     };
 
     let mut series = Series::default();
 
-    if let Some(base) = base {
+    if agent_url.is_some() {
+        let until = now_epoch();
+        let since = until - seconds;
+        let bucket = (seconds / points as i64).max(1);
+
+        if let Ok(points) = state.store.series(&id, "cpu", since, until, bucket) {
+            if !points.is_empty() {
+                series.cpu = Some(Points {
+                    unit: "%".to_string(),
+                    points,
+                });
+            }
+        }
+        if let Ok(points) = state.store.series(&id, "mem_used", since, until, bucket) {
+            if !points.is_empty() {
+                series.memory = Some(Points {
+                    unit: "MiB".to_string(),
+                    points,
+                });
+            }
+        }
+        if let Ok(points) = state.store.series(&id, "temp", since, until, bucket) {
+            if !points.is_empty() {
+                series.temperature = Some(Points {
+                    unit: "°C".to_string(),
+                    points,
+                });
+            }
+        }
+
+        let rx = state
+            .store
+            .series(&id, "net_rx", since, until, bucket)
+            .unwrap_or_default();
+        let tx = state
+            .store
+            .series(&id, "net_tx", since, until, bucket)
+            .unwrap_or_default();
+        if !rx.is_empty() || !tx.is_empty() {
+            series.network = Some(TrafficPoints {
+                unit: "B/s".to_string(),
+                rx,
+                tx,
+            });
+        }
+    } else if let Some(base) = netdata_url {
         if let Ok((_labels, rows)) = data(&state, &base, "system.cpu", seconds, points).await {
             let points = cpu_points(&rows);
             if !points.is_empty() {
@@ -251,7 +297,24 @@ async fn mesh_traffic(State(state): State<Arc<AppState>>) -> Json<TrafficPoints>
     let mut rx_map: BTreeMap<i64, f64> = BTreeMap::new();
     let mut tx_map: BTreeMap<i64, f64> = BTreeMap::new();
 
+    let until = now_epoch();
+    let since = until - 900;
+
     for device in &state.config.devices {
+        if device.agent_url.is_some() {
+            if let Ok(points) = state.store.series(&device.id, "net_rx", since, until, 15) {
+                for point in points {
+                    *rx_map.entry(point[0] as i64).or_default() += point[1].max(0.0);
+                }
+            }
+            if let Ok(points) = state.store.series(&device.id, "net_tx", since, until, 15) {
+                for point in points {
+                    *tx_map.entry(point[0] as i64).or_default() += point[1].max(0.0);
+                }
+            }
+            continue;
+        }
+
         let Some(base) = device.netdata_url.as_deref() else {
             continue;
         };

@@ -3,19 +3,13 @@
 Lantel keeps the panel contract stable while the data plane evolves:
 
 ```
-phase 1    EasyTier CLI ─┐
-           Gatus API   ─┼─► lantel-core ─► /api/* ─► lantel-panel
-           Netdata API ─┘
-
-phase 2    EasyTier CLI ─┐
-           lantel-agent ─┼─► lantel-core ─► /api/* ─► lantel-panel
-           Gatus API   ─┘        │
-                                └─ SQLite (time series)
-
-phase 3    EasyTier CLI ─┐
+current    EasyTier CLI ─┐
            lantel-agent ─┼─► lantel-core ─► /api/* ─► lantel-panel
            native checks ┘        │
-                                 └─ SQLite (samples, checks, events)
+                                 └─ SQLite (samples, check results)
+
+legacy     Gatus API ─┐
+           Netdata API ─┴─► optional fallbacks, not required by the default stack
 ```
 
 The frontend only talks to `/api/*`. Replacing a data source never requires a
@@ -49,124 +43,160 @@ Devices come from two sources:
    a hostname-derived kind (`phone`, `mac`, `server`, `unknown`). This is what
    lets a Mac or phone appear before it has an agent.
 
-A configured device that is absent from the peer table is shown offline.
-"Last seen" currently lives in process memory.
+A configured device that is absent from the peer table is shown offline
+("last seen" currently lives in process memory).
 
-### Gatus
+### lantel-agent
 
-`GET /api/v1/endpoints/statuses` supplies the latest result per endpoint.
-Uptime comes from `GET /api/v1/endpoints/{key}/uptimes/24h` and is cached for
-60 seconds.
-
-Endpoint-to-device mapping is by name prefix:
+The agent samples host metrics every `interval` seconds (default 5) and exposes
+the latest snapshot at:
 
 ```
-samsung-ssh      → device samsung, label SSH
-wujie14-netdata  → device wujie14, label Netdata
-internet         → global check, label 公网连通
+GET http://<mesh-ip>:8485/v1/snapshot
+GET http://<mesh-ip>:8485/health
 ```
 
-Label translation:
+Snapshot shape (abridged):
 
-| suffix | label |
-| --- | --- |
-| `ping` | 连通性 |
-| `ssh` | SSH |
-| `easytier` | EasyTier |
-| `netdata` | Netdata |
-| `internet` | 公网连通 |
-
-Check state is `success` + latest `conditionResults`. Failed conditions are
-kept on the check for the tooltip.
-
-### Netdata
-
-For every configured device with `netdata_url`, the hub polls Netdata's v1 API:
-
-| Chart | Derivation |
-| --- | --- |
-| `system.cpu` | sum of all dimensions (`guest_nice` … `iowait`) → % |
-| `system.ram` | `used` dimension → MiB; total from `/api/v1/info` `ram_total` |
-| `net.easytier0` | `received` / `sent` (kbit/s → bytes/s); falls back to `system.net` |
-| `system.uptime` | seconds |
-| `sensors.temperature_*` | `_input` chart discovered once, preferring `coretemp` / `k10temp` / `cpu` / `thermal` |
-
-History for the detail page is fetched on demand:
-
-```
-/api/v1/data?chart=<chart>&after=-<seconds>&points=<n>&format=json
+```json
+{
+  "hostname": "node-a",
+  "collected_at": 1797053284,
+  "uptime_secs": 16849,
+  "cpu_percent": 4.5,
+  "cores": 16,
+  "load": [2.88, 1.79, 2.35],
+  "memory_used_bytes": 5669466112,
+  "memory_total_bytes": 16004206592,
+  "swap_used_bytes": 904511488,
+  "swap_total_bytes": 8001679360,
+  "temperature_c": 55.0,
+  "disks": [{ "mount": "/", "file_system": "btrfs",
+              "used_bytes": 72846102528, "total_bytes": 2047316328448 }],
+  "networks": [{ "interface": "easytier0", "rx_bps": 49771.3,
+                 "tx_bps": 2184.5, "rx_bytes_total": 64865830,
+                 "tx_bytes_total": 3136404 }],
+  "primary_interface": "easytier0",
+  "net_rx_bps": 49771.3,
+  "net_tx_bps": 2184.5,
+  "os": "NixOS 27.05 (Axolotl)",
+  "kernel": "7.3.8"
+}
 ```
 
-The panel offers 15 minutes, 1 hour and 6 hours. CPU and memory use a dynamic
-y-axis so low utilization is still visible; memory keeps the used/total ratio
-in the card.
+- CPU and memory come from `sysinfo`; network rates are deltas of the interface
+  counters and are computed in the agent.
+- The preferred interface is configurable (`--interface easytier0`); if it is
+  missing, the agent falls back to a `easytier*` interface, then the busiest one.
+- Temperature prefers `k10temp Tctl` / `coretemp Package`, then CPU/core
+  sensors. Hosts without readable sensors report `null`.
+- Disks list mount points with non-zero size; the hub uses `/` for the device
+  view.
+- The agent runs unprivileged and needs no capabilities; it only reads `/proc`,
+  `/sys` and filesystem statistics and serves HTTP on the mesh.
+
+The hub polls the agent every `poll_seconds` (default 10). It stores samples in
+SQLite and keeps the latest snapshot in memory for `/api/devices`.
+
+### Native checks
+
+`lantel-core` runs checks as independent tasks:
+
+- `tcp`: `TcpStream::connect(target)` with a timeout.
+- `http`: `GET target` with a timeout, expected status (`expectedStatus`;
+  any 2xx by default), optional `maxLatencyMs`.
+
+Each probe appends a row to `check_results` and updates the in-memory `Check`
+view. The UI's 24h uptime is computed from SQLite. Failed probes carry a
+human-readable reason (`连接超时`, `HTTP 500`, `延迟 … > …`) that the panel shows
+as a tooltip.
+
+ICMP is not implemented yet. Device presence and path latency come from
+EasyTier; TCP/HTTP checks cover the services that matter. A privileged ICMP
+helper is on the roadmap.
+
+### Legacy Gatus and Netdata
+
+Both collectors remain in the code for compatibility:
+
+- `gatus_url` is used only when no native `[[checks]]` are configured.
+- `netdata_url` is used only for devices without `agent_url`.
+
+The default deployment config sets neither. They can be removed in a future
+cleanup; keeping them temporarily makes rollback to the phase-1 stack possible.
+
+## Storage
+
+SQLite lives at `/var/lib/lantel/lantel.db` by default (`database_path`):
+
+```sql
+CREATE TABLE samples (
+  device_id TEXT NOT NULL,
+  metric TEXT NOT NULL,    -- cpu, mem_used, mem_total, temp,
+                           -- net_rx, net_tx, uptime, disk_used, disk_total
+  ts INTEGER NOT NULL,
+  value REAL NOT NULL,
+  PRIMARY KEY (device_id, metric, ts)
+) WITHOUT ROWID;
+
+CREATE TABLE check_results (
+  check_id TEXT NOT NULL,
+  ts INTEGER NOT NULL,
+  success INTEGER NOT NULL,
+  latency_ms REAL,
+  PRIMARY KEY (check_id, ts)
+) WITHOUT ROWID;
+```
+
+- WAL mode, `synchronous=NORMAL`, 5s busy timeout.
+- Raw retention is `retention_days` (default 30), cleaned hourly.
+- Series queries downsample with `GROUP BY ts / bucket` so a 6h range returns
+  roughly 240 points, not 3600.
+- One transaction per agent snapshot writes all metrics for that timestamp.
 
 ## Device model
 
-The `/api/devices` shape is described in the README. A few conventions:
+The `/api/devices` shape is described in the README. Conventions:
 
 - `kind`: `server` | `laptop` | `phone` | `unknown`.
-- `status`: `online` when the peer or agent is reachable; `degraded` when a
-  check fails or loss is above 5%; `offline` otherwise.
+- `status`: `online` when the EasyTier peer or agent is reachable; `degraded`
+  when a check fails or loss is above 5%; `offline` otherwise.
 - `link.local`: the hub's own host; it has no path latency.
-- `agent.available`: false for inventory devices without `netdata_url` and for
+- `agent.available`: false for inventory devices without `agent_url` and for
   auto-discovered peers. Those devices show link quality only.
+- `agent.disk_mount` / `agent.disk_used_mib` / `agent.disk_total_mib` come from
+  the agent's root filesystem.
 
 ## HTTP server
 
 `lantel-core` is a single axum service:
 
-- `/api/*` handlers read an in-memory `RwLock<Cache>` and, for detail history,
-  query Netdata on demand.
-- All other paths are served by `lantel-panel` (embedded assets).
+- `/api/*` handlers read an in-memory `RwLock<Cache>`; detail history queries
+  SQLite; mesh traffic sums stored `net_rx`/`net_tx` series across devices.
+- All other paths are served by the embedded `lantel-panel` assets.
   `LANTEL_PANEL_DIR` overrides the assets from disk for development.
-- `Cache` holds peers, checks, Netdata snapshots, latency history and last-seen
-  timestamps. It is intentionally small; phase 2 moves persistent data to
-  SQLite.
-
-Collectors are spawned once at startup and loop independently. A failing data
-source sets an error flag but does not crash the hub; the UI shows a notice and
-keeps the last good data.
+- `Cache` holds peers, native checks, latest host snapshots, latency history and
+  last-seen timestamps.
+- A failing source sets an error flag but does not crash the hub; the UI shows a
+  notice and keeps the last good data.
 
 ## Security
 
-- The panel has no authentication. It is meant for a trusted EasyTier mesh.
-- The module opens the port only on `easytier0` by default.
-- `lantel-core` runs as a dynamic system user with `ProtectSystem=strict`,
+- The panel and agent have no authentication. They are meant for a trusted
+  EasyTier mesh.
+- The modules open the ports only on `easytier0` by default.
+- Both services run as a dynamic system user with `ProtectSystem=strict`,
   `ProtectHome`, `PrivateTmp`, `PrivateDevices` and a restricted address-family
-  set. It only needs outbound HTTP to Gatus/Netdata and the local EasyTier RPC.
+  set.
+- The core needs outbound HTTP to the agents and the local EasyTier RPC; the
+  agent only needs inbound HTTP and reads local kernel interfaces.
 - Config files contain no secrets; EasyTier credentials stay in its own
   environment file.
 
-## Phase 2 agent protocol (planned)
+## Next steps
 
-The hub will pull, not receive pushes, so an offline agent does not lose data
-elsewhere and the hub restarts do not require agent connections:
-
-```
-GET http://<mesh-ip>:<agent-port>/v1/snapshot
-{
-  "cpu_percent": 7.8,
-  "mem_used_mib": 512,
-  "mem_total_mib": 3780,
-  "disk": [{ "mount": "/", "used_gib": 120, "total_gib": 256 }],
-  "net": [{ "interface": "easytier0", "rx_bps": 1234, "tx_bps": 567 }],
-  "temperature_c": 35.0,
-  "uptime_secs": 4200
-}
-```
-
-The hub samples every 10–30 seconds and stores samples in SQLite. Raw samples
-are kept for 7–14 days, hourly rollups for 90 days. The panel API keeps the
-current shape, so `lantel-panel` does not change.
-
-## Phase 3 checks (planned)
-
-Checks move into `lantel-core`:
-
-- ICMP, TCP and HTTP(S) with timeout and expected status.
-- Retry policy and a three-state machine (up / degraded / down).
-- Uptime windows (24h, 7d, 30d) computed from stored samples.
-- Events and notifications (ntfy / email / webhook).
-
-Gatus can then be removed, or kept as an optional deep-dive UI.
+- ICMP checks via a privileged helper or unprivileged ping sockets.
+- Check state transitions, retries and notifications (ntfy / email / webhook).
+- macOS agent packaging and launchd service.
+- Disk utilization history and a dedicated disk card.
+- Optional hourly rollups for longer retention.

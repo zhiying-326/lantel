@@ -23,9 +23,13 @@ rustPlatform.buildRustPackage {
     "-p"
     "lantel-agent"
   ];
+  cargoTestFlags = [
+    "-p"
+    "lantel-agent"
+  ];
 
   meta = with lib; {
-    description = "Lantel host agent (phase 2)";
+    description = "Lantel host agent: host metrics over the mesh";
     license = licenses.mit;
     mainProgram = "lantel-agent";
     platforms = platforms.linux ++ platforms.darwin;
