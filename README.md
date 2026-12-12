@@ -4,7 +4,7 @@
 
 Lantel is a device-centric telemetry panel for an EasyTier mesh. Every device
 that joins the mesh appears on one page with its link quality, host metrics and
-checks — in Chinese, in a quiet dark interface.
+checks — in Chinese, with switchable Catppuccin and Dracula themes.
 
 > Status: **phase 3**. `lantel-core`, `lantel-agent`, the embedded panel,
 > SQLite time series and TCP/HTTP checks are implemented. Gatus and Netdata have
@@ -19,7 +19,9 @@ checks — in Chinese, in a quiet dark interface.
   temperature and uptime locally and exposes a read-only JSON snapshot on the
   mesh. It keeps no history. One per Linux host (macOS planned).
 - **`lantel-panel`** — dependency-free HTML/CSS/JS frontend with hand-drawn SVG
-  charts. It is embedded into `lantel-core`, so deployment is one binary.
+  charts. It has separate overview, devices, link and checks pages, a
+  collapsible sidebar and five switchable themes. It is embedded into
+  `lantel-core`, so deployment is one binary.
 
 ## Architecture
 
@@ -46,6 +48,16 @@ checks — in Chinese, in a quiet dark interface.
 The browser only talks to `lantel-core`. Agents serve a read-only endpoint on
 the mesh, so the firewall only needs two ports: 8484 for the panel and 8485 for
 the agents.
+
+## Panel
+
+- **Pages** — 概览, 设备, 链路 and 检查 are separate views reached from the
+  sidebar; selecting a device opens its detail page.
+- **Sidebar** — collapses to an icon rail. The selected page lives in the URL
+  hash; the collapsed/expanded state is saved in browser storage.
+- **Themes** — Catppuccin Mocha (default), Macchiato, Frappé, Latte and Dracula.
+  Use the palette button in the sidebar or top bar; the choice is saved in
+  `localStorage`. Light theme (Latte) is fully supported.
 
 ## Quick start (NixOS)
 

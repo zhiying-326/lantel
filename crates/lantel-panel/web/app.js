@@ -7,16 +7,59 @@ function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 }
 
-const C = {
-  cyan: cssVar('--cyan') || '#67e8f9',
-  green: cssVar('--green') || '#4ade80',
-  pink: cssVar('--pink') || '#f472b6',
-  violet: cssVar('--violet') || '#a78bfa',
-  amber: cssVar('--amber') || '#fbbf24',
-  red: cssVar('--red') || '#fb7185',
-  muted: cssVar('--muted') || '#939bb1',
-  faint: cssVar('--faint') || '#616a80',
-};
+let C = {};
+
+function refreshColors() {
+  C = {
+    cyan: cssVar('--cyan') || '#89dceb',
+    green: cssVar('--green') || '#a6e3a1',
+    pink: cssVar('--pink') || '#f5c2e7',
+    violet: cssVar('--violet') || '#cba6f7',
+    amber: cssVar('--amber') || '#f9e2af',
+    red: cssVar('--red') || '#f38ba8',
+    muted: cssVar('--muted') || '#a6adc8',
+    faint: cssVar('--faint') || '#6c7086',
+    bg: cssVar('--bg') || '#11111b',
+    grid: cssVar('--grid-line') || 'rgba(205, 214, 244, 0.1)',
+    gridStrong: cssVar('--border-strong') || 'rgba(205, 214, 244, 0.2)',
+  };
+}
+
+const THEME_KEY = 'lantel-theme';
+const SIDEBAR_KEY = 'lantel-sidebar-collapsed';
+const DEFAULT_THEME = 'mocha';
+const THEMES = [
+  {
+    id: 'mocha',
+    name: 'Catppuccin Mocha',
+    base: '#1e1e2e',
+    swatches: ['#cba6f7', '#89b4fa', '#a6e3a1', '#1e1e2e'],
+  },
+  {
+    id: 'macchiato',
+    name: 'Catppuccin Macchiato',
+    base: '#24273a',
+    swatches: ['#c6a0f6', '#8aadf4', '#a6da95', '#24273a'],
+  },
+  {
+    id: 'frappe',
+    name: 'Catppuccin Frappé',
+    base: '#303446',
+    swatches: ['#ca9ee6', '#8caaee', '#a6d189', '#303446'],
+  },
+  {
+    id: 'latte',
+    name: 'Catppuccin Latte',
+    base: '#eff1f5',
+    swatches: ['#8839ef', '#1e66f5', '#40a02b', '#eff1f5'],
+  },
+  {
+    id: 'dracula',
+    name: 'Dracula',
+    base: '#282a36',
+    swatches: ['#bd93f9', '#8be9fd', '#50fa7b', '#282a36'],
+  },
+];
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -169,6 +212,7 @@ const ICONS = {
     '<path d="M10 13.5V5a2 2 0 1 1 4 0v8.5a4.5 4.5 0 1 1-4 0Z"/><path d="M12 9v6"/>',
   arrow: '<path d="M7 17 17 7M9 7h8v8"/>',
   arrowLeft: '<path d="M19 12H5M11 18l-6-6 6-6"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
   alert: '<path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5M12 17.5h.01"/>',
 };
 
@@ -188,6 +232,9 @@ const state = {
   route: { view: 'overview' },
   detailId: null,
   range: '15m',
+  theme: DEFAULT_THEME,
+  themeMenuOpen: false,
+  sidebarCollapsed: false,
   overview: null,
   devices: [],
   checks: [],
@@ -199,7 +246,6 @@ const state = {
   lastUpdated: null,
 };
 
-let pendingScroll = null;
 let chartSeq = 0;
 
 /* ============================================================
@@ -291,7 +337,7 @@ function mountChart(el, options) {
   for (let index = 0; index <= ticks; index += 1) {
     const value = vMin + ((vMax - vMin) * index) / ticks;
     const yPos = y(value);
-    grid += `<line x1="${padLeft}" y1="${yPos.toFixed(1)}" x2="${width - padRight}" y2="${yPos.toFixed(1)}" stroke="rgba(151,164,190,0.1)" stroke-width="1"/>`;
+    grid += `<line x1="${padLeft}" y1="${yPos.toFixed(1)}" x2="${width - padRight}" y2="${yPos.toFixed(1)}" stroke="${C.grid}" stroke-width="1"/>`;
     if (showY) {
       grid += `<text x="${padLeft - 9}" y="${(yPos + 3).toFixed(1)}" text-anchor="end">${formatY(value)}</text>`;
     }
@@ -327,13 +373,13 @@ function mountChart(el, options) {
     }
     paths += `<path d="${line}" fill="none" stroke="${item.color}" stroke-width="${item.width ?? 2}" stroke-linecap="round" stroke-linejoin="round"${item.dashed ? ' stroke-dasharray="4 4"' : ''}/>`;
     const last = coordinates[coordinates.length - 1];
-    paths += `<circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.4" fill="${item.color}" stroke="#0a0c12" stroke-width="1.4"/>`;
+    paths += `<circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="2.4" fill="${item.color}" stroke="${C.bg}" stroke-width="1.4"/>`;
   });
 
   const hoverDots = series
     .map(
       (item, index) =>
-        `<circle class="hover-dot" data-index="${index}" r="3.4" fill="${item.color}" stroke="#0a0c12" stroke-width="1.4" opacity="0"/>`,
+        `<circle class="hover-dot" data-index="${index}" r="3.4" fill="${item.color}" stroke="${C.bg}" stroke-width="1.4" opacity="0"/>`,
     )
     .join('');
 
@@ -343,7 +389,7 @@ function mountChart(el, options) {
     ${xLabels}
     ${paths}
     <g class="hover-layer" opacity="0">
-      <line class="hover-line" y1="${padTop}" y2="${height - padBottom}" stroke="rgba(151,164,190,0.45)" stroke-dasharray="3 3"/>
+      <line class="hover-line" y1="${padTop}" y2="${height - padBottom}" stroke="${C.gridStrong}" stroke-dasharray="3 3"/>
       ${hoverDots}
     </g>
     <rect class="hit" x="${padLeft}" y="${padTop}" width="${innerW}" height="${innerH}" fill="transparent"/>
@@ -500,7 +546,70 @@ function deviceCard(device) {
   </article>`;
 }
 
+function sortedDevices() {
+  return [...state.devices].sort(
+    (a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name, 'zh'),
+  );
+}
+
+function deviceRow(device) {
+  const link = device.link || {};
+  const agent = device.agent || {};
+  const offline = device.status === 'offline';
+  const local = Boolean(link.local);
+  const latency = offline ? '离线' : local ? '本机' : fmtMs(link.latency_ms);
+  const cpu =
+    agent.available && agent.cpu_percent != null
+      ? clamp(agent.cpu_percent, 0, 100)
+      : null;
+  const memPercent =
+    agent.available && agent.mem_used_mib != null && agent.mem_total_mib
+      ? clamp((agent.mem_used_mib / agent.mem_total_mib) * 100, 0, 100)
+      : null;
+  const checks = (device.checks || []).slice(0, 6);
+  const dots = checks.length
+    ? checks
+        .map((check) => `<i class="${check.success ? '' : 'bad'}"></i>`)
+        .join('')
+    : '<span class="faint">—</span>';
+
+  return `<button class="device-row ${offline ? 'offline' : ''}" type="button" data-device="${esc(device.id)}" aria-label="${esc(device.name)} 详情">
+    <span class="row-id">
+      <span class="device-icon ${esc(device.kind)}">${icon(kindIcon(device.kind), 17)}</span>
+      <span class="row-name"><strong>${esc(device.name)}</strong><small>${esc(device.role)} · ${esc(device.mesh_ip || '—')}</small></span>
+    </span>
+    ${statusPill(device.status)}
+    <span class="row-lat">${latency}</span>
+    <span class="row-meter cpu">
+      <span class="row-meter-label">CPU ${cpu == null ? '—' : `${Math.round(cpu)}%`}</span>
+      <span class="row-bar"><i style="width:${cpu ?? 0}%"></i></span>
+    </span>
+    <span class="row-meter mem">
+      <span class="row-meter-label">内存 ${memPercent == null ? '—' : `${Math.round(memPercent)}%`}</span>
+      <span class="row-bar mem"><i style="width:${memPercent ?? 0}%"></i></span>
+    </span>
+    <span class="row-checks" title="${checks.length ? `最近 ${checks.length} 项检查` : '暂无检查项'}">${dots}</span>
+    <span class="row-arrow">${icon('arrow', 13)}</span>
+  </button>`;
+}
+
+function deviceRows(devices) {
+  if (!devices.length) return '<div class="check-empty">暂无设备</div>';
+  return `<div class="device-rows">${devices.map(deviceRow).join('')}</div>`;
+}
+
 function linkCard(devices, overview) {
+  const latencySeries = (state.meshLatency && state.meshLatency.series) || [];
+  const palette = [C.cyan, C.green, C.amber, C.pink, C.violet];
+  const legend = latencySeries.length
+    ? `<div class="legend">${latencySeries
+        .map(
+          (item, index) =>
+            `<span><i style="background:${item.id === 'relay' ? C.violet : palette[index % palette.length]}"></i>${esc(item.name)}</span>`,
+        )
+        .join('')}</div>`
+    : '';
+
   const rows = devices
     .map((device) => {
       const local = Boolean(device.link && device.link.local);
@@ -537,15 +646,42 @@ function linkCard(devices, overview) {
 
   return `<div class="card-head">
       <div><h2>链路质量</h2><p>EasyTier 路径延迟 · 对数刻度</p></div>
+      ${legend}
     </div>
     <div class="latency-scale"><span>0.1 ms</span><span>1 ms</span><span>10 ms</span><span>100 ms</span></div>
     ${rows}
     ${relay}
     <div class="chart-wrap">
-      <div class="chart" id="link-latency-chart" style="height:140px"></div>
+      <div class="chart" id="link-latency-chart" style="height:220px"></div>
       <div class="chart-tip" hidden></div>
     </div>
     <div class="metric-sub"><span>路径延迟 · 最近 15 分钟</span></div>`;
+}
+
+function linkTable(devices) {
+  const rows = devices
+    .map((device) => {
+      const link = device.link || {};
+      const offline = device.status === 'offline';
+      const local = Boolean(link.local);
+      const latency = offline ? '离线' : local ? '本机' : fmtMs(link.latency_ms);
+      return `<div class="link-row">
+        <span class="link-name"><span class="dot" style="background:${statusColor(device.status)}"></span>${esc(device.name)}</span>
+        <span class="strong">${latency}</span>
+        <span>${link.loss_pct != null ? `${link.loss_pct.toFixed(1)}%` : '—'}</span>
+        <span class="link-col-tunnel">${link.tunnel ? esc(link.tunnel.toUpperCase()) : '—'}</span>
+        <span class="link-col-extra">${esc(link.nat || '—')}</span>
+        <span class="link-col-extra">${link.rx_bytes != null ? fmtBytes(link.rx_bytes) : '—'}</span>
+        <span class="link-col-extra">${link.tx_bytes != null ? fmtBytes(link.tx_bytes) : '—'}</span>
+        <span class="link-col-extra">${esc(link.version || '—')}</span>
+      </div>`;
+    })
+    .join('');
+
+  return `<div class="link-row head">
+      <span>设备</span><span>延迟</span><span>丢包</span><span class="link-col-tunnel">隧道</span>
+      <span class="link-col-extra">NAT</span><span class="link-col-extra">接收</span><span class="link-col-extra">发送</span><span class="link-col-extra">版本</span>
+    </div>${rows}`;
 }
 
 function addDeviceCard() {
@@ -639,9 +775,7 @@ function renderOverview(view) {
     return;
   }
 
-  const devices = [...state.devices].sort(
-    (a, b) => Number(b.online) - Number(a.online) || a.name.localeCompare(b.name, 'zh'),
-  );
+  const devices = sortedDevices();
   const checks = state.checks || [];
   const groups = groupStats(checks);
   const traffic = state.meshTraffic || { rx: [], tx: [] };
@@ -714,17 +848,13 @@ function renderOverview(view) {
       </article>
     </section>
 
-    <section class="section" id="devices">
+    <section class="section">
       <div class="section-head">
         <h2>设备</h2>
         <p>${overview.devices.online} / ${overview.devices.total} 台在线 · 点击查看详情</p>
+        <a class="section-link" href="#/devices">全部设备 ${icon('arrow', 12)}</a>
       </div>
-      <div class="device-grid">${devices.map(deviceCard).join('')}${devices.length <= 2 ? addDeviceCard() : ''}</div>
-    </section>
-
-    <section class="split">
-      <article class="card" id="link">${linkCard(devices, overview)}</article>
-      <article class="card" id="checks">${checksCard(checks)}</article>
+      <div class="card device-strip">${deviceRows(devices)}</div>
     </section>
   `;
 
@@ -744,6 +874,10 @@ function paintOverviewCharts() {
     label: 'Mesh 流量',
   });
 
+  paintDonut(state.overview ? state.overview.availability_24h : null);
+}
+
+function paintLinkChart() {
   const latencySeries = (state.meshLatency && state.meshLatency.series) || [];
   const palette = [C.cyan, C.green, C.amber, C.pink, C.violet];
   mountChart($('#link-latency-chart'), {
@@ -762,8 +896,6 @@ function paintOverviewCharts() {
     empty: '链路延迟正在采集…',
     label: '路径延迟',
   });
-
-  paintDonut(state.overview ? state.overview.availability_24h : null);
 }
 
 function paintDonut(ratio) {
@@ -785,6 +917,104 @@ function paintDonut(ratio) {
     <circle class="donut-value" cx="90" cy="90" r="${radius}" transform="rotate(-90 90 90)" stroke="url(#donut-grad)" stroke-dasharray="${dash} ${circumference.toFixed(2)}"/>
   </svg>
   <div class="donut-center"><strong>${value}</strong><span>整体可用率</span></div>`;
+}
+
+/* ============================================================
+   pages
+   ============================================================ */
+function renderDevicesPage(view) {
+  if (!state.overview) {
+    view.innerHTML = skeleton();
+    return;
+  }
+
+  const devices = sortedDevices();
+  const online = devices.filter((device) => device.status !== 'offline').length;
+  view.innerHTML = `
+    <section class="section">
+      <div class="section-head">
+        <h2>全部设备</h2>
+        <p>${online} / ${devices.length} 台在线 · EasyTier 自动发现</p>
+      </div>
+      <div class="device-grid">${devices.map(deviceCard).join('')}${devices.length <= 2 ? addDeviceCard() : ''}</div>
+    </section>`;
+}
+
+function renderLinkPage(view) {
+  if (!state.overview) {
+    view.innerHTML = skeleton();
+    return;
+  }
+
+  const devices = sortedDevices();
+  view.innerHTML = `
+    <section class="section">
+      <article class="card link-wide">${linkCard(devices, state.overview)}</article>
+    </section>
+    <section class="section">
+      <article class="card">
+        <div class="card-head">
+          <div><h2>链路明细</h2><p>所有已知节点 · 实时隧道状态</p></div>
+        </div>
+        <div class="link-table">${linkTable(devices)}</div>
+      </article>
+    </section>`;
+  paintLinkChart();
+}
+
+function renderChecksPage(view) {
+  if (!state.overview) {
+    view.innerHTML = skeleton();
+    return;
+  }
+
+  const checks = state.checks || [];
+  const up = checks.filter((check) => check.success).length;
+  const failing = checks.length - up;
+  const latencies = checks
+    .map((check) => check.latency_ms)
+    .filter((value) => Number.isFinite(value));
+  const avgLatency = latencies.length
+    ? latencies.reduce((sum, value) => sum + value, 0) / latencies.length
+    : null;
+
+  view.innerHTML = `
+    <section class="kpis">
+      ${kpiTile({
+        label: '检查通过',
+        value: `${up}<small>/ ${checks.length}</small>`,
+        sub: failing ? `${failing} 项异常` : '全部检查通过',
+        iconName: 'shield',
+        tint: C.green,
+      })}
+      ${kpiTile({
+        label: '异常检查',
+        value: `${failing}`,
+        sub: failing ? '请查看下方详情' : '暂无异常',
+        iconName: 'alert',
+        tint: failing ? C.red : C.green,
+      })}
+      ${kpiTile({
+        label: '24h 可用率',
+        value: pctRatio(state.overview.availability_24h, 2),
+        sub: '检查平均',
+        iconName: 'activity',
+        tint: C.violet,
+      })}
+      ${kpiTile({
+        label: '平均检查延迟',
+        value: fmtMs(avgLatency),
+        sub: '最近一次结果',
+        iconName: 'link',
+        tint: C.cyan,
+      })}
+    </section>
+    <article class="card checks-page-card">
+      ${checksCard(checks, {
+        title: '全部检查',
+        subtitle: 'TCP / HTTP · 最近一次结果与 24h 可用率',
+      })}
+    </article>`;
 }
 
 /* ============================================================
@@ -932,7 +1162,7 @@ function renderDetail(view) {
       view.innerHTML = `<div class="card empty-state">
         <h2>设备不存在</h2>
         <p>它可能已从 mesh 中移除</p>
-        <a class="btn" href="#/">返回概览</a>
+        <a class="btn" href="#/devices">返回设备</a>
       </div>`;
     }
     return;
@@ -967,7 +1197,7 @@ function renderDetail(view) {
        ${checksArticle('span-12')}`;
 
   view.innerHTML = `
-    <a class="back" href="#/">${icon('arrowLeft', 14)} 概览</a>
+    <a class="back" href="#/devices">${icon('arrowLeft', 14)} 设备</a>
     <header class="detail-head">
       <span class="device-icon ${esc(device.kind)}">${icon(kindIcon(device.kind), 22)}</span>
       <div>
@@ -1079,6 +1309,117 @@ function paintDetailCharts(device, series, rangeLabel) {
 }
 
 /* ============================================================
+   appearance
+   ============================================================ */
+function themeById(id) {
+  return THEMES.find((theme) => theme.id === id) || THEMES[0];
+}
+
+function renderThemeList() {
+  const list = document.getElementById('theme-list');
+  if (!list) return;
+  list.setAttribute('role', 'menu');
+  list.innerHTML = THEMES.map(
+    (theme) => `<button class="theme-item ${theme.id === state.theme ? 'active' : ''}" type="button" role="menuitemradio" aria-checked="${theme.id === state.theme}" data-theme-id="${theme.id}">
+      <span class="theme-swatches">${theme.swatches
+        .map((color) => `<i class="theme-swatch" style="background:${color}"></i>`)
+        .join('')}</span>
+      <span class="name">${esc(theme.name)}</span>
+      <span class="check">${theme.id === state.theme ? icon('check', 14) : ''}</span>
+    </button>`,
+  ).join('');
+}
+
+function setTheme(id, options = {}) {
+  const { persist = true, rerender = true } = options;
+  const theme = themeById(id);
+  state.theme = theme.id;
+  document.documentElement.dataset.theme = theme.id;
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_KEY, theme.id);
+    } catch (error) {
+      /* private mode / blocked storage */
+    }
+    if (new URLSearchParams(location.search).has('theme')) {
+      try {
+        const url = new URL(location.href);
+        url.searchParams.delete('theme');
+        history.replaceState(null, '', url);
+      } catch (error) {
+        /* history not available */
+      }
+    }
+  }
+  const meta = document.getElementById('theme-color');
+  if (meta) meta.setAttribute('content', theme.base);
+  $$('[data-theme-toggle]').forEach((button) => {
+    button.title = `主题 · ${theme.name}`;
+    button.setAttribute('aria-label', `切换主题，当前 ${theme.name}`);
+  });
+  refreshColors();
+  renderThemeList();
+  if (rerender) render();
+}
+
+function openThemeMenu(anchor) {
+  const menu = $('#theme-menu');
+  if (!menu || !anchor) return;
+  renderThemeList();
+  menu.hidden = false;
+  state.themeMenuOpen = true;
+  const rect = anchor.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  const gutter = 12;
+  let left = rect.left + rect.width - menuRect.width;
+  left = clamp(left, gutter, Math.max(gutter, window.innerWidth - menuRect.width - gutter));
+  let top = rect.bottom + 8;
+  if (top + menuRect.height > window.innerHeight - gutter) {
+    top = rect.top - menuRect.height - 8;
+  }
+  top = clamp(top, gutter, Math.max(gutter, window.innerHeight - menuRect.height - gutter));
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+  $$('[data-theme-toggle]').forEach((button) => button.setAttribute('aria-expanded', 'true'));
+}
+
+function closeThemeMenu() {
+  const menu = $('#theme-menu');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  state.themeMenuOpen = false;
+  $$('[data-theme-toggle]').forEach((button) => button.setAttribute('aria-expanded', 'false'));
+}
+
+function toggleThemeMenu(anchor) {
+  if (state.themeMenuOpen) closeThemeMenu();
+  else openThemeMenu(anchor);
+}
+
+function applySidebarCollapsed(collapsed, options = {}) {
+  const { persist = true } = options;
+  const next = Boolean(collapsed);
+  state.sidebarCollapsed = next;
+  document.body.classList.toggle('sidebar-collapsed', next);
+  const button = $('#collapse-btn');
+  if (button) {
+    const label = next ? '展开侧栏' : '收起侧栏';
+    button.title = label;
+    button.setAttribute('aria-label', label);
+    button.setAttribute('aria-expanded', String(!next));
+    const text = button.querySelector('span');
+    if (text) text.textContent = next ? '展开' : '收起';
+  }
+  if (persist) {
+    try {
+      localStorage.setItem(SIDEBAR_KEY, next ? '1' : '0');
+    } catch (error) {
+      /* private mode / blocked storage */
+    }
+  }
+}
+
+/* ============================================================
    chrome
    ============================================================ */
 function setSource(id, ok) {
@@ -1126,6 +1467,7 @@ function updateSidebar() {
   const sync = $('#sync-status');
   if (sync) {
     sync.innerHTML = `<span class="dot ${allOk ? 'ok' : 'warn'}"></span><span>${allOk ? '数据同步正常' : '部分数据源异常'}</span>`;
+    sync.title = allOk ? '数据同步正常' : '部分数据源异常';
   }
 }
 
@@ -1149,15 +1491,53 @@ function updateBanner() {
 }
 
 function updateChrome() {
-  const isDetail = state.route.view === 'device';
+  const view = state.route.view;
+  const overview = state.overview;
+  const detailDevice = state.detail && state.detail.device;
+  const online = overview ? overview.devices.online : 0;
+  const total = overview ? overview.devices.total : 0;
+
+  const meta = {
+    overview: {
+      eyebrow: 'HOMELAB · MESH',
+      title: '概览',
+      subtitle: dateLine(),
+    },
+    devices: {
+      eyebrow: 'FLEET · MESH',
+      title: '设备',
+      subtitle: `${online} / ${total} 台在线 · 点击设备查看详情`,
+    },
+    link: {
+      eyebrow: 'EASYTIER · MESH',
+      title: '链路',
+      subtitle: '路径延迟 · 丢包 · 隧道路由',
+    },
+    checks: {
+      eyebrow: 'HEALTH · MESH',
+      title: '检查',
+      subtitle: 'TCP / HTTP 检查 · 最近 24 小时可用率',
+    },
+    device: {
+      eyebrow: 'DEVICE · MESH',
+      title: '设备详情',
+      subtitle: detailDevice
+        ? `${detailDevice.role}${detailDevice.mesh_ip ? ` · ${detailDevice.mesh_ip}` : ''}`
+        : '链路质量 · 主机指标 · 检查状态',
+    },
+  }[view] || {
+    eyebrow: 'HOMELAB · MESH',
+    title: '概览',
+    subtitle: dateLine(),
+  };
+
   const eyebrow = $('#page-eyebrow');
-  if (eyebrow) eyebrow.textContent = isDetail ? 'DEVICE · MESH' : 'HOMELAB · MESH';
+  if (eyebrow) eyebrow.textContent = meta.eyebrow;
   const title = $('#page-title');
-  if (title) {
-    title.textContent = isDetail ? '设备详情' : '概览';
-  }
+  if (title) title.textContent = meta.title;
   const subtitle = $('#subtitle');
-  if (subtitle) subtitle.textContent = isDetail ? '链路质量 · 主机指标 · 检查状态' : dateLine();
+  if (subtitle) subtitle.textContent = meta.subtitle;
+  document.title = `Lantel · ${meta.title}`;
 
   const live = $('#live-chip');
   if (live) {
@@ -1255,40 +1635,40 @@ function render() {
   const view = $('#app-view');
   if (!view) return;
 
-  const hasData = state.route.view === 'device' ? Boolean(state.detail) : Boolean(state.overview);
+  const routeView = state.route.view;
+  const hasData = routeView === 'device' ? Boolean(state.detail) : Boolean(state.overview);
   if (!hasData && state.error) {
     view.innerHTML = errorState();
     bindRetry();
     return;
   }
 
-  if (state.route.view === 'device') {
-    renderDetail(view);
-  } else {
-    renderOverview(view);
-  }
-
-  if (pendingScroll) {
-    const target = document.getElementById(pendingScroll);
-    pendingScroll = null;
-    if (target) {
-      requestAnimationFrame(() => target.scrollIntoView({ behavior: 'smooth', block: 'start' }));
-    }
+  switch (routeView) {
+    case 'device':
+      renderDetail(view);
+      break;
+    case 'devices':
+      renderDevicesPage(view);
+      break;
+    case 'link':
+      renderLinkPage(view);
+      break;
+    case 'checks':
+      renderChecksPage(view);
+      break;
+    default:
+      renderOverview(view);
   }
 }
 
-function setActiveNav(section) {
-  const links = $$('.nav a');
-  links.forEach((link) => {
-    const match = (link.dataset.scroll || '') === (section || '');
-    link.classList.toggle('active', match);
+function setActiveNav(view) {
+  const active = view === 'device' ? 'devices' : view;
+  $$('.nav a').forEach((link) => {
+    const isActive = link.dataset.view === active;
+    link.classList.toggle('active', isActive);
+    if (isActive) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
   });
-  if (!section && links[0]) links[0].classList.add('active');
-}
-
-function scrollToSection(section) {
-  const target = document.getElementById(section);
-  if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
 }
 
 function navigate(hash) {
@@ -1300,23 +1680,33 @@ function navigate(hash) {
 }
 
 function parseRoute() {
-  const match = location.hash.match(/^#\/device\/(.+)$/);
-  if (match) {
-    return { view: 'device', id: decodeURIComponent(match[1]) };
+  const raw = (location.hash || '').replace(/^#\/?/, '');
+  const cut = raw.indexOf('/');
+  const head = cut === -1 ? raw : raw.slice(0, cut);
+  const tail = cut === -1 ? '' : raw.slice(cut + 1);
+
+  if (head === 'device' && tail) {
+    let id = tail;
+    try {
+      id = decodeURIComponent(tail);
+    } catch (error) {
+      /* malformed escape — keep the raw id */
+    }
+    return { view: 'device', id };
+  }
+  if (['overview', 'devices', 'link', 'checks'].includes(head)) {
+    return { view: head };
   }
   return { view: 'overview' };
 }
 
 function handleRoute() {
+  closeThemeMenu();
   state.route = parseRoute();
   state.detailId = state.route.id || null;
   state.detail = null;
-  if (state.route.view === 'device') {
-    setActiveNav('devices');
-  } else {
-    setActiveNav(null);
-    window.scrollTo({ top: 0 });
-  }
+  setActiveNav(state.route.view);
+  window.scrollTo({ top: 0 });
   refresh();
 }
 
@@ -1334,24 +1724,40 @@ function bindEvents() {
     });
   }
 
+  const collapseButton = $('#collapse-btn');
+  if (collapseButton) {
+    collapseButton.addEventListener('click', () => {
+      const next = !document.body.classList.contains('sidebar-collapsed');
+      applySidebarCollapsed(next);
+      closeThemeMenu();
+      setTimeout(render, 260);
+    });
+  }
+
   window.addEventListener('hashchange', handleRoute);
 
   document.addEventListener('click', (event) => {
-    const nav = event.target.closest('[data-nav]');
-    if (nav) {
+    const themeToggle = event.target.closest('[data-theme-toggle]');
+    if (themeToggle) {
       event.preventDefault();
-      const section = nav.dataset.scroll || null;
-      setActiveNav(section);
-      if (state.route.view !== 'overview') {
-        pendingScroll = section;
-        navigate('#/');
-      } else if (section) {
-        scrollToSection(section);
-      } else {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
+      event.stopPropagation();
+      toggleThemeMenu(themeToggle);
       return;
     }
+
+    const themeItem = event.target.closest('[data-theme-id]');
+    if (themeItem) {
+      setTheme(themeItem.dataset.themeId);
+      closeThemeMenu();
+      return;
+    }
+
+    if (event.target.closest('#theme-menu-close')) {
+      closeThemeMenu();
+      return;
+    }
+
+    if (!event.target.closest('#theme-menu')) closeThemeMenu();
 
     const device = event.target.closest('[data-device]');
     if (device) {
@@ -1363,19 +1769,38 @@ function bindEvents() {
     if (range) {
       state.range = range.dataset.range;
       refresh();
+      return;
+    }
+
+    const navLink = event.target.closest('.nav a');
+    if (navLink && navLink.getAttribute('href') === location.hash) {
+      event.preventDefault();
+      handleRoute();
     }
   });
 
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter') return;
+    if (event.key === 'Escape') {
+      closeThemeMenu();
+      return;
+    }
+    if (event.key !== 'Enter' && event.key !== ' ') return;
     const target = event.target.closest ? event.target.closest('[data-device]') : null;
-    if (target) {
+    if (target && target.tagName !== 'BUTTON') {
       event.preventDefault();
       navigate(`#/device/${encodeURIComponent(target.dataset.device)}`);
     }
   });
 
-  window.addEventListener('resize', debounce(render, 180));
+  window.addEventListener('scroll', closeThemeMenu, { passive: true });
+
+  window.addEventListener(
+    'resize',
+    debounce(() => {
+      closeThemeMenu();
+      render();
+    }, 180),
+  );
 
   setInterval(refresh, 10000);
   setInterval(() => {
@@ -1389,7 +1814,28 @@ function bindEvents() {
 }
 
 function init() {
-  $('#subtitle').textContent = dateLine();
+  let storedTheme = null;
+  let storedSidebar = null;
+  try {
+    storedTheme = localStorage.getItem(THEME_KEY);
+    storedSidebar = localStorage.getItem(SIDEBAR_KEY);
+  } catch (error) {
+    /* private mode / blocked storage */
+  }
+
+  const queryTheme = new URLSearchParams(location.search).get('theme');
+  const initialTheme = THEMES.some((theme) => theme.id === queryTheme)
+    ? queryTheme
+    : THEMES.some((theme) => theme.id === storedTheme)
+      ? storedTheme
+      : DEFAULT_THEME;
+
+  setTheme(initialTheme, {
+    persist: !queryTheme && storedTheme !== initialTheme,
+    rerender: false,
+  });
+  applySidebarCollapsed(storedSidebar === '1', { persist: false });
+
   bindEvents();
   handleRoute();
 }
