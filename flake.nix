@@ -15,8 +15,14 @@
     {
       packages = forAllSystems (pkgs: {
         default = self.packages.${pkgs.system}.lantel-core;
-        lantel-core = pkgs.callPackage ./nix/core.nix { };
-        lantel-agent = pkgs.callPackage ./nix/agent.nix { };
+
+        # Prebuilt binaries from GitHub Releases when available; fall back to
+        # a local Rust build during development (no release asset yet).
+        lantel-core = pkgs.callPackage ./nix/release-core.nix { };
+        lantel-agent = pkgs.callPackage ./nix/release-agent.nix { };
+        lantel-core-src = pkgs.callPackage ./nix/core.nix { };
+        lantel-agent-src = pkgs.callPackage ./nix/agent.nix { };
+
         lantel-panel = pkgs.callPackage ./nix/panel.nix { };
       });
 

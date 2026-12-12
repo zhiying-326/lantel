@@ -1,0 +1,98 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  linux-x86_64:
+    runs-on: ubuntu-24.04
+    env:
+      TARGET: x86_64-unknown-linux-musl
+      ASSET_SUFFIX: x86_64-linux-musl
+      CC_x86_64_unknown_linux_musl: musl-gcc
+      AR_x86_64_unknown_linux_musl: ar
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: musl-gcc
+
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Rust target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Install musl toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+
+      - name: Build static binaries
+        run: |
+          cargo build --release --target "$TARGET" -p lantel-core -p lantel-agent
+          strip "target/$TARGET/release/lantel-core" "target/$TARGET/release/lantel-agent"
+          file "target/$TARGET/release/lantel-core"
+          ldd "target/$TARGET/release/lantel-core" || true
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp "target/$TARGET/release/lantel-core" dist/
+          cp "target/$TARGET/release/lantel-agent" dist/
+          tar -czf "lantel-core-$ASSET_SUFFIX.tar.gz" -C dist lantel-core
+          tar -czf "lantel-agent-$ASSET_SUFFIX.tar.gz" -C dist lantel-agent
+          sha256sum lantel-core-*.tar.gz lantel-agent-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Prebuilt static Linux binaries for $GITHUB_REF_NAME." \
+            lantel-core-*.tar.gz \
+            lantel-agent-*.tar.gz \
+            SHA256SUMS
+
+      - name: Update release.nix and commit
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          core_hash="sha256-$(openssl dgst -sha256 -binary "lantel-core-$ASSET_SUFFIX.tar.gz" | base64 -w0)"
+          agent_hash="sha256-$(openssl dgst -sha256 -binary "lantel-agent-$ASSET_SUFFIX.tar.gz" | base64 -w0)"
+          version="${TAG#v}"
+
+          git fetch origin main
+          git checkout main
+
+          cat > nix/release.nix <<EOF
+          {
+            version = "$version";
+            assets = {
+              x86_64-linux = {
+                core = {
+                  url = "https://github.com/zhiying-326/lantel/releases/download/$TAG/lantel-core-$ASSET_SUFFIX.tar.gz";
+                  hash = "$core_hash";
+                };
+                agent = {
+                  url = "https://github.com/zhiying-326/lantel/releases/download/$TAG/lantel-agent-$ASSET_SUFFIX.tar.gz";
+                  hash = "$agent_hash";
+                };
+              };
+            };
+          }
+          EOF
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add nix/release.nix
+          git commit -m "release: $TAG prebuilt binaries"
+          git push origin main

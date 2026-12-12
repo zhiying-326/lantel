@@ -160,6 +160,29 @@ presence/latency still comes from EasyTier; use TCP checks for services and
 HTTP checks for web endpoints. ICMP is not implemented yet (a TCP check or the
 EasyTier peer table covers reachability for now).
 
+## Prebuilt releases
+
+Every `v*` tag triggers `.github/workflows/release.yml`:
+
+1. Build static `x86_64-unknown-linux-musl` binaries for `lantel-core` and
+   `lantel-agent`.
+2. Publish them (plus `SHA256SUMS`) as a GitHub Release.
+3. Commit the asset URLs and hashes into `nix/release.nix` on `main`.
+
+The flake's `lantel-core` / `lantel-agent` packages fetch those assets and
+verify the hashes, so NixOS hosts never compile Rust. The source packages remain
+available as `lantel-core-src` / `lantel-agent-src`.
+
+Cut a release:
+
+```bash
+git tag v0.2.0
+git push origin v0.2.0
+```
+
+Consumers update with `nix flake update lantel`. Before the first release (or on
+a platform without an asset), the packages fall back to building from source.
+
 ## Run from source
 
 ```bash
@@ -167,6 +190,9 @@ nix develop
 cargo run -p lantel-agent -- --listen 127.0.0.1:8485 --interface easytier0
 cargo run -p lantel-core -- --config /tmp/lantel.toml
 ```
+
+Use `nix build .#lantel-core-src` / `.#lantel-agent-src` to build the source
+packages explicitly.
 
 For frontend iteration, serve the panel from disk so CSS/JS changes are picked
 up on refresh:

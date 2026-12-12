@@ -14,7 +14,7 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.callPackage ./agent.nix { };
+      default = pkgs.callPackage ./release-agent.nix { };
       description = "The lantel-agent package to run.";
     };
 

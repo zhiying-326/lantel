@@ -66,7 +66,7 @@ in
 
     package = lib.mkOption {
       type = lib.types.package;
-      default = pkgs.callPackage ./core.nix { };
+      default = pkgs.callPackage ./release-core.nix { };
       description = "The lantel-core package to run.";
     };
 
