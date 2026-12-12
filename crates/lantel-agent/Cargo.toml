@@ -1,0 +1,13 @@
+[package]
+name = "lantel-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Lantel host agent (phase 2)"
+
+[[bin]]
+name = "lantel-agent"
+path = "src/main.rs"
+
+[dependencies]

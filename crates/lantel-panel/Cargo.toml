@@ -1,0 +1,14 @@
+[package]
+name = "lantel-panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Embedded web assets for the Lantel panel"
+
+[lib]
+name = "lantel_panel"
+path = "src/lib.rs"
+
+[dependencies]
+rust-embed.workspace = true

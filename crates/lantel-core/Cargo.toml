@@ -1,0 +1,24 @@
+[package]
+name = "lantel-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Lantel hub: device-centric telemetry over an EasyTier mesh"
+
+[[bin]]
+name = "lantel-core"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+lantel-panel = { path = "../lantel-panel" }
+mime_guess.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
