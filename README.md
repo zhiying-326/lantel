@@ -6,15 +6,14 @@ Lantel is a device-centric telemetry panel for an EasyTier mesh. Every device
 that joins the mesh appears on one page with its link quality, host metrics and
 checks — in Chinese, in a quiet dark interface.
 
-> Status: **phase 2/3**. `lantel-core`, `lantel-agent`, the embedded panel,
-> SQLite time series and native TCP/HTTP checks are implemented. Gatus and
-> Netdata are no longer required; their collectors remain as optional legacy
-> fallbacks.
+> Status: **phase 3**. `lantel-core`, `lantel-agent`, the embedded panel,
+> SQLite time series and TCP/HTTP checks are implemented. Gatus and Netdata have
+> been removed.
 
 ## Components
 
 - **`lantel-core`** — Rust hub (axum). Discovers EasyTier peers, polls the host
-  agents, runs native checks, stores samples and check results in SQLite, and
+  agents, runs TCP/HTTP checks, stores samples and check results in SQLite, and
   serves the panel API. One per mesh.
 - **`lantel-agent`** — small per-host daemon. Reads CPU, memory, disk, network,
   temperature and uptime locally and exposes a read-only JSON snapshot on the
@@ -33,7 +32,7 @@ checks — in Chinese, in a quiet dark interface.
               │  ├─ embedded lantel-panel    │
               │  ├─ /api/*                   │
               │  ├─ EasyTier peer discovery  │
-              │  ├─ native TCP/HTTP checks   │
+              │  ├─ TCP/HTTP checks          │
               │  ├─ polls lantel-agent       │
               │  └─ SQLite samples/checks    │
               └───────┬───────────┬──────────┘
@@ -42,9 +41,6 @@ checks — in Chinese, in a quiet dark interface.
                       │           │
                 EasyTier peers   lantel-agent :8485
                                  (one per host)
-
-Legacy/optional: Gatus :8080 and Netdata :19999 can still be configured as
-metrics/check fallbacks, but nothing in the default stack depends on them.
 ```
 
 The browser only talks to `lantel-core`. Agents serve a read-only endpoint on
@@ -144,7 +140,7 @@ Mac or phone can appear before an agent exists for it.
 
 ## Checks
 
-Native checks support `tcp` and `http`:
+Checks support `tcp` and `http`:
 
 | Option | Meaning |
 | --- | --- |
@@ -176,8 +172,8 @@ available as `lantel-core-src` / `lantel-agent-src`.
 Cut a release:
 
 ```bash
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.2.1
+git push origin v0.2.1
 ```
 
 Consumers update with `nix flake update lantel`. Before the first release (or on
@@ -240,7 +236,7 @@ All endpoints are same-origin JSON.
 | `GET /api/overview` | Device/check counts, 24h availability, mesh latency, relay latency, source health |
 | `GET /api/devices` | Device list with online status, EasyTier link, latest agent metrics |
 | `GET /api/devices/{id}?range=15m\|1h\|6h` | Device detail plus CPU/memory/temperature/network/latency series from SQLite |
-| `GET /api/checks` | Native checks with latest result, latency and 24h uptime |
+| `GET /api/checks` | Checks with latest result, latency and 24h uptime |
 | `GET /api/mesh/traffic` | Aggregated `easytier0` throughput, last 15 minutes |
 | `GET /api/mesh/latency` | Path-latency history sampled from EasyTier |
 | `GET /api/health` | Version and process uptime |

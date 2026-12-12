@@ -14,8 +14,6 @@ pub struct Config {
     #[serde(default = "default_retention_days")]
     pub retention_days: i64,
     #[serde(default)]
-    pub gatus_url: Option<String>,
-    #[serde(default)]
     pub easytier_cli: Option<String>,
     #[serde(default)]
     pub devices: Vec<DeviceConfig>,
@@ -53,12 +51,9 @@ pub struct DeviceConfig {
     pub role: Option<String>,
     #[serde(default)]
     pub mesh_ip: Option<String>,
-    /// Preferred metrics source: the Lantel host agent.
+    /// Metrics source: the Lantel host agent.
     #[serde(default)]
     pub agent_url: Option<String>,
-    /// Legacy Netdata endpoint, used only when `agent_url` is absent.
-    #[serde(default)]
-    pub netdata_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

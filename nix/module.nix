@@ -26,8 +26,7 @@ let
       "role = ${tomlString device.role}"
     ]
     ++ lib.optional (device.meshIp != null) "mesh_ip = ${tomlString device.meshIp}"
-    ++ lib.optional (device.agentUrl != null) "agent_url = ${tomlString device.agentUrl}"
-    ++ lib.optional (device.netdataUrl != null) "netdata_url = ${tomlString device.netdataUrl}";
+    ++ lib.optional (device.agentUrl != null) "agent_url = ${tomlString device.agentUrl}";
 
   checkLines =
     check:
@@ -54,7 +53,6 @@ let
     "retention_days = ${toString cfg.retentionDays}"
     "easytier_cli = ${tomlString cfg.easytierCli}"
   ]
-  ++ lib.optional (cfg.gatusUrl != null) "gatus_url = ${tomlString cfg.gatusUrl}"
   ++ lib.concatMap deviceLines cfg.devices
   ++ lib.concatMap checkLines cfg.checks;
 
@@ -85,7 +83,7 @@ in
     pollSeconds = lib.mkOption {
       type = lib.types.int;
       default = 10;
-      description = "How often lantel-agent (or Netdata) is polled, in seconds.";
+      description = "How often lantel-agent is polled, in seconds.";
     };
 
     databasePath = lib.mkOption {
@@ -104,12 +102,6 @@ in
       type = lib.types.int;
       default = 5;
       description = "How often the EasyTier peer table is polled, in seconds.";
-    };
-
-    gatusUrl = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "Legacy: base URL of a Gatus instance. Native `checks` take precedence.";
     };
 
     easytierCli = lib.mkOption {
@@ -157,11 +149,6 @@ in
               type = lib.types.nullOr lib.types.str;
               default = null;
               description = "Base URL of this host's lantel-agent, e.g. http://10.0.0.2:8485.";
-            };
-            netdataUrl = lib.mkOption {
-              type = lib.types.nullOr lib.types.str;
-              default = null;
-              description = "Legacy metrics source used only when agentUrl is null.";
             };
           };
         }
@@ -222,7 +209,7 @@ in
         }
       );
       default = [ ];
-      description = "Native TCP/HTTP checks, replacing Gatus.";
+      description = "TCP/HTTP checks. Results and 24h uptime live in SQLite.";
     };
   };
 

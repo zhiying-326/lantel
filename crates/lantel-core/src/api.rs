@@ -9,7 +9,6 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    collectors::netdata::data,
     model::{now_epoch, AppState, Check},
     views::{self, DeviceView},
 };
@@ -98,7 +97,7 @@ async fn device_detail(
 ) -> Result<Json<DetailResponse>, (StatusCode, String)> {
     let (range, seconds, points) = parse_range(query.range.as_deref());
 
-    let (device, agent_url, netdata_url, latency, temp_chart) = {
+    let (device, agent_url, latency) = {
         let cache = state.cache.read().await;
         let device = views::devices(&state.config, &cache)
             .into_iter()
@@ -106,16 +105,11 @@ async fn device_detail(
             .ok_or_else(|| (StatusCode::NOT_FOUND, "device not found".to_string()))?;
         let config_device = state.config.devices.iter().find(|device| device.id == id);
         let agent_url = config_device.and_then(|device| device.agent_url.clone());
-        let netdata_url = config_device.and_then(|device| device.netdata_url.clone());
         let latency = config_device
             .and_then(|device| device.mesh_ip.clone())
             .and_then(|ip| cache.latency_history.get(&ip).cloned())
             .unwrap_or_default();
-        let temp_chart = cache
-            .hosts
-            .get(&id)
-            .and_then(|snapshot| snapshot.temp_chart.clone());
-        (device, agent_url, netdata_url, latency, temp_chart)
+        (device, agent_url, latency)
     };
 
     let mut series = Series::default();
@@ -164,53 +158,6 @@ async fn device_detail(
                 rx,
                 tx,
             });
-        }
-    } else if let Some(base) = netdata_url {
-        if let Ok((_labels, rows)) = data(&state, &base, "system.cpu", seconds, points).await {
-            let points = cpu_points(&rows);
-            if !points.is_empty() {
-                series.cpu = Some(Points {
-                    unit: "%".to_string(),
-                    points,
-                });
-            }
-        }
-
-        if let Ok((labels, rows)) = data(&state, &base, "system.ram", seconds, points).await {
-            let points = ram_points(&labels, &rows);
-            if !points.is_empty() {
-                series.memory = Some(Points {
-                    unit: "MiB".to_string(),
-                    points,
-                });
-            }
-        }
-
-        let mut network = data(&state, &base, "net.easytier0", seconds, points).await;
-        if network.is_err() {
-            network = data(&state, &base, "system.net", seconds, points).await;
-        }
-        if let Ok((labels, rows)) = network {
-            let (rx, tx) = net_points(&labels, &rows);
-            if !rx.is_empty() || !tx.is_empty() {
-                series.network = Some(TrafficPoints {
-                    unit: "B/s".to_string(),
-                    rx,
-                    tx,
-                });
-            }
-        }
-
-        if let Some(chart) = temp_chart {
-            if let Ok((_labels, rows)) = data(&state, &base, &chart, seconds, points).await {
-                let points = temp_points(&rows);
-                if !points.is_empty() {
-                    series.temperature = Some(Points {
-                        unit: "°C".to_string(),
-                        points,
-                    });
-                }
-            }
         }
     }
 
@@ -301,43 +248,17 @@ async fn mesh_traffic(State(state): State<Arc<AppState>>) -> Json<TrafficPoints>
     let since = until - 900;
 
     for device in &state.config.devices {
-        if device.agent_url.is_some() {
-            if let Ok(points) = state.store.series(&device.id, "net_rx", since, until, 15) {
-                for point in points {
-                    *rx_map.entry(point[0] as i64).or_default() += point[1].max(0.0);
-                }
-            }
-            if let Ok(points) = state.store.series(&device.id, "net_tx", since, until, 15) {
-                for point in points {
-                    *tx_map.entry(point[0] as i64).or_default() += point[1].max(0.0);
-                }
-            }
+        if device.agent_url.is_none() {
             continue;
         }
-
-        let Some(base) = device.netdata_url.as_deref() else {
-            continue;
-        };
-        let Ok((labels, rows)) = data(&state, base, "net.easytier0", 900, 60).await else {
-            continue;
-        };
-        let rx_index = labels.iter().position(|label| label == "received");
-        let tx_index = labels.iter().position(|label| label == "sent");
-
-        for row in rows {
-            let Some(t) = row.first().copied().filter(|value| value.is_finite()) else {
-                continue;
-            };
-            let bucket = ((t / 15.0).round() as i64) * 15;
-            if let Some(index) = rx_index {
-                if let Some(value) = row.get(index).copied().filter(|value| value.is_finite()) {
-                    *rx_map.entry(bucket).or_default() += value.max(0.0) * 125.0;
-                }
+        if let Ok(points) = state.store.series(&device.id, "net_rx", since, until, 15) {
+            for point in points {
+                *rx_map.entry(point[0] as i64).or_default() += point[1].max(0.0);
             }
-            if let Some(index) = tx_index {
-                if let Some(value) = row.get(index).copied().filter(|value| value.is_finite()) {
-                    *tx_map.entry(bucket).or_default() += (-value).max(0.0) * 125.0;
-                }
+        }
+        if let Ok(points) = state.store.series(&device.id, "net_tx", since, until, 15) {
+            for point in points {
+                *tx_map.entry(point[0] as i64).or_default() += point[1].max(0.0);
             }
         }
     }
@@ -361,73 +282,4 @@ fn parse_range(range: Option<&str>) -> (&'static str, i64, u32) {
         "6h" => ("6h", 21600, 240),
         _ => ("15m", 900, 60),
     }
-}
-
-fn cpu_points(rows: &[Vec<f64>]) -> Vec<[f64; 2]> {
-    rows.iter()
-        .rev()
-        .filter_map(|row| {
-            let t = *row.first()?;
-            if !t.is_finite() {
-                return None;
-            }
-            let total: f64 = row
-                .iter()
-                .skip(1)
-                .filter(|value| value.is_finite())
-                .copied()
-                .sum();
-            Some([t, total.clamp(0.0, 100.0)])
-        })
-        .collect()
-}
-
-fn ram_points(labels: &[String], rows: &[Vec<f64>]) -> Vec<[f64; 2]> {
-    let Some(index) = labels.iter().position(|label| label == "used") else {
-        return Vec::new();
-    };
-    rows.iter()
-        .rev()
-        .filter_map(|row| {
-            let t = *row.first()?;
-            let value = *row.get(index)?;
-            (t.is_finite() && value.is_finite()).then_some([t, value])
-        })
-        .collect()
-}
-
-fn net_points(labels: &[String], rows: &[Vec<f64>]) -> (Vec<[f64; 2]>, Vec<[f64; 2]>) {
-    let rx_index = labels.iter().position(|label| label == "received");
-    let tx_index = labels.iter().position(|label| label == "sent");
-    let mut rx = Vec::new();
-    let mut tx = Vec::new();
-
-    for row in rows.iter().rev() {
-        let Some(t) = row.first().copied().filter(|value| value.is_finite()) else {
-            continue;
-        };
-        if let Some(index) = rx_index {
-            if let Some(value) = row.get(index).copied().filter(|value| value.is_finite()) {
-                rx.push([t, value.max(0.0) * 125.0]);
-            }
-        }
-        if let Some(index) = tx_index {
-            if let Some(value) = row.get(index).copied().filter(|value| value.is_finite()) {
-                tx.push([t, (-value).max(0.0) * 125.0]);
-            }
-        }
-    }
-
-    (rx, tx)
-}
-
-fn temp_points(rows: &[Vec<f64>]) -> Vec<[f64; 2]> {
-    rows.iter()
-        .rev()
-        .filter_map(|row| {
-            let t = *row.first()?;
-            let value = *row.get(1)?;
-            (t.is_finite() && value.is_finite()).then_some([t, value])
-        })
-        .collect()
 }

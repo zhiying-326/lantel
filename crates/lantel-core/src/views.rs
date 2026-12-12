@@ -90,16 +90,10 @@ pub struct Overview {
     pub sources: Sources,
 }
 
-/// Native checks take precedence; Gatus is a compatibility fallback for
-/// configurations that have not migrated yet.
 pub fn checks(cache: &Cache) -> Vec<Check> {
-    if !cache.native_checks.is_empty() {
-        let mut checks: Vec<Check> = cache.native_checks.values().cloned().collect();
-        checks.sort_by(|a, b| a.id.cmp(&b.id));
-        checks
-    } else {
-        cache.gatus_checks.clone()
-    }
+    let mut checks: Vec<Check> = cache.checks.values().cloned().collect();
+    checks.sort_by(|a, b| a.id.cmp(&b.id));
+    checks
 }
 
 pub fn overview(config: &Config, cache: &Cache) -> Overview {
@@ -143,28 +137,15 @@ pub fn overview(config: &Config, cache: &Cache) -> Overview {
             Some(acc.map_or(value, |current| current.min(value)))
         });
 
-    let native_checks = !config.checks.is_empty();
-    let gatus = config.gatus_url.is_some();
-    let (checks_ok, checks_updated_at, checks_error) = if native_checks {
-        (
-            cache.checks_error.is_none() && freshness(cache.checks_updated_at, 120),
-            cache.checks_updated_at,
-            cache.checks_error.clone(),
-        )
-    } else if gatus {
-        (
-            cache.gatus_error.is_none() && freshness(cache.gatus_updated_at, 30),
-            cache.gatus_updated_at,
-            cache.gatus_error.clone(),
-        )
-    } else {
-        (true, None, None)
-    };
+    let checks_ok = config.checks.is_empty()
+        || (cache.checks_error.is_none() && freshness(cache.checks_updated_at, 120));
+    let checks_updated_at = cache.checks_updated_at;
+    let checks_error = cache.checks_error.clone();
 
     let agents_total = config
         .devices
         .iter()
-        .filter(|device| device.agent_url.is_some() || device.netdata_url.is_some())
+        .filter(|device| device.agent_url.is_some())
         .count() as u32;
     let agents_ok = config
         .devices

@@ -3,13 +3,10 @@
 Lantel keeps the panel contract stable while the data plane evolves:
 
 ```
-current    EasyTier CLI ─┐
-           lantel-agent ─┼─► lantel-core ─► /api/* ─► lantel-panel
-           native checks ┘        │
-                                 └─ SQLite (samples, check results)
-
-legacy     Gatus API ─┐
-           Netdata API ─┴─► optional fallbacks, not required by the default stack
+EasyTier CLI ─┐
+lantel-agent ─┼─► lantel-core ─► /api/* ─► lantel-panel
+TCP/HTTP checks ┘        │
+                         └─ SQLite (samples, check results)
 ```
 
 The frontend only talks to `/api/*`. Replacing a data source never requires a
@@ -98,7 +95,7 @@ Snapshot shape (abridged):
 The hub polls the agent every `poll_seconds` (default 10). It stores samples in
 SQLite and keeps the latest snapshot in memory for `/api/devices`.
 
-### Native checks
+### Checks
 
 `lantel-core` runs checks as independent tasks:
 
@@ -114,16 +111,6 @@ as a tooltip.
 ICMP is not implemented yet. Device presence and path latency come from
 EasyTier; TCP/HTTP checks cover the services that matter. A privileged ICMP
 helper is on the roadmap.
-
-### Legacy Gatus and Netdata
-
-Both collectors remain in the code for compatibility:
-
-- `gatus_url` is used only when no native `[[checks]]` are configured.
-- `netdata_url` is used only for devices without `agent_url`.
-
-The default deployment config sets neither. They can be removed in a future
-cleanup; keeping them temporarily makes rollback to the phase-1 stack possible.
 
 ## Storage
 
@@ -175,7 +162,7 @@ The `/api/devices` shape is described in the README. Conventions:
   SQLite; mesh traffic sums stored `net_rx`/`net_tx` series across devices.
 - All other paths are served by the embedded `lantel-panel` assets.
   `LANTEL_PANEL_DIR` overrides the assets from disk for development.
-- `Cache` holds peers, native checks, latest host snapshots, latency history and
+- `Cache` holds peers, checks, latest host snapshots, latency history and
   last-seen timestamps.
 - A failing source sets an error flag but does not crash the hub; the UI shows a
   notice and keeps the last good data.

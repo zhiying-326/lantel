@@ -5,7 +5,7 @@ use rusqlite::{named_params, params, Connection};
 
 /// SQLite-backed time series.
 ///
-/// Samples are written by the agent collector and the native check runner.
+/// Samples are written by the agent collector and the check runner.
 /// Queries downsample with a time bucket so the panel always receives a
 /// bounded number of points, regardless of how much history exists.
 pub struct Store {

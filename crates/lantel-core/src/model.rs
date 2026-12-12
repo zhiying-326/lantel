@@ -25,7 +25,7 @@ pub struct Peer {
     pub version: Option<String>,
 }
 
-/// Latest metrics of one host, from lantel-agent or (legacy) Netdata.
+/// Latest metrics of one host, from lantel-agent.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct HostSnapshot {
     pub available: bool,
@@ -43,8 +43,6 @@ pub struct HostSnapshot {
     pub disk_total_mib: Option<f64>,
     pub updated_at: Option<i64>,
     pub error: Option<String>,
-    #[serde(skip)]
-    pub temp_chart: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -77,14 +75,9 @@ impl Sample {
 pub struct Cache {
     pub peers: Vec<Peer>,
     pub peers_updated_at: Option<i64>,
-    /// Native checks (preferred).
-    pub native_checks: HashMap<String, Check>,
+    pub checks: HashMap<String, Check>,
     pub checks_updated_at: Option<i64>,
     pub checks_error: Option<String>,
-    /// Gatus checks, used only when no native checks are configured.
-    pub gatus_checks: Vec<Check>,
-    pub gatus_updated_at: Option<i64>,
-    pub gatus_error: Option<String>,
     pub hosts: HashMap<String, HostSnapshot>,
     /// Path latency history keyed by mesh IP, recorded by the EasyTier collector.
     pub latency_history: HashMap<String, Vec<Sample>>,
@@ -98,12 +91,9 @@ impl Cache {
         Self {
             peers: Vec::new(),
             peers_updated_at: None,
-            native_checks: HashMap::new(),
+            checks: HashMap::new(),
             checks_updated_at: None,
             checks_error: None,
-            gatus_checks: Vec::new(),
-            gatus_updated_at: None,
-            gatus_error: None,
             hosts: HashMap::new(),
             latency_history: HashMap::new(),
             last_seen: HashMap::new(),
@@ -140,8 +130,6 @@ pub fn spawn_collectors(state: Arc<AppState>) {
     crate::collectors::easytier::spawn(state.clone());
     crate::collectors::agent::spawn(state.clone());
     crate::collectors::checks::spawn(state.clone());
-    crate::collectors::netdata::spawn(state.clone());
-    crate::collectors::gatus::spawn(state.clone());
 
     let cleanup_state = state;
     tokio::spawn(async move {

@@ -72,7 +72,7 @@ async fn run(state: Arc<AppState>, check: CheckConfig) {
 
         {
             let mut cache = state.cache.write().await;
-            cache.native_checks.insert(check.id.clone(), view);
+            cache.checks.insert(check.id.clone(), view);
             cache.checks_updated_at = Some(ts);
             cache.checks_error = store_error;
         }
