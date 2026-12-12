@@ -184,8 +184,8 @@ available as `lantel-core-src` / `lantel-agent-src`.
 Cut a release:
 
 ```bash
-git tag v0.2.1
-git push origin v0.2.1
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 Consumers update with `nix flake update lantel`. Before the first release (or on
